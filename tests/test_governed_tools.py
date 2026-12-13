@@ -154,6 +154,7 @@ async def test_refund_start_preserves_dedupe_and_completed_reply() -> None:
     assert bodies[0]["dedupeId"] == bodies[1]["dedupeId"] == "refund-request-42"
     assert text(first).endswith("（该诉求此前已发起过，返回的是已存在的流程，未重复发起。）")
     assert "reply: 退款已受理" in text(second)
+    assert second.metadata["businessOutcome"] == "COMPLETED"
 
 
 async def test_refund_start_provider_failure_is_sanitized_and_not_retried() -> None:
@@ -177,6 +178,7 @@ async def test_refund_start_provider_failure_is_sanitized_and_not_retried() -> N
 
     assert calls == 2
     assert result.state == ToolResultState.ERROR
+    assert result.metadata["businessOutcome"] == "UNCONFIRMED"
     assert "退款结果未确认" in text(result)
     assert "password" not in text(result)
 
@@ -261,6 +263,7 @@ async def test_refund_lost_response_reads_original_receipt_without_write_retry()
         reset_run_context(token)
     assert [r.url.path for r in requests] == ["/workflow/refund/start", "/workflow/refund/receipt"]
     assert json.loads(requests[0].content) == json.loads(requests[1].content)
+    assert result.metadata["businessOutcome"] == "WAITING_APPROVAL"
     assert "instanceId: committed-42" in text(result)
     assert "尚未批准" in text(result)
     assert result.state != ToolResultState.ERROR
@@ -346,5 +349,6 @@ async def test_java_key_conflict_never_falls_back_to_legacy_write() -> None:
     finally:
         reset_run_context(token)
     assert result.state == ToolResultState.ERROR
+    assert result.metadata["businessOutcome"] == "REJECTED"
     assert "409" in text(result) and "private details" not in text(result)
     assert calls == ["/workflow/refund/start"]

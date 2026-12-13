@@ -9,7 +9,7 @@ from agentscope_platform.application.ports import (
     TextGenerationError,
 )
 from agentscope_platform.core.config import Settings
-from agentscope_platform.domain.agent import AgentExecution, RunContext
+from agentscope_platform.domain.agent import AgentExecution, AgentStep, RunContext, ToolOutcome
 from agentscope_platform.domain.dag import (
     AgentDagCritique,
     DagPlan,
@@ -980,3 +980,30 @@ def test_refund_rejects_ambiguous_keys_before_grant_or_submission() -> None:
         assert response.status_code == 400
         assert response.json()["detail"] == "invalid idempotency key"
     assert runner.context is None
+
+
+def test_run_preserves_step_outcome_without_relabeling_completed_turn() -> None:
+    class BlockedRunner:
+        async def run(self, goal: str, context: RunContext) -> AgentExecution:
+            return AgentExecution(
+                final_answer="未执行",
+                steps=(
+                    AgentStep(
+                        n=1,
+                        action="analytics_sql",
+                        observation="未执行",
+                        businessOutcome=ToolOutcome.BLOCKED,
+                    ),
+                    AgentStep(n=2, action="legacy"),
+                ),
+            )
+
+    client = TestClient(create_app(settings(), BlockedRunner()))
+    response = client.post(
+        "/agent/run", json={"goal": "分析"}, headers={"X-Internal-Token": internal_token()}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["stopReason"] == "DONE"
+    assert body["steps"][0]["businessOutcome"] == "BLOCKED"
+    assert "businessOutcome" not in body["steps"][1]

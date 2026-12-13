@@ -3,7 +3,6 @@ import math
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from agentscope.message import TextBlock, ToolResultState
 from agentscope.tool import ToolBase, ToolChunk
 
 from agentscope_platform.application.ports import (
@@ -13,7 +12,7 @@ from agentscope_platform.application.ports import (
 )
 from agentscope_platform.core.config import Settings
 from agentscope_platform.core.context import current_run_context
-from agentscope_platform.domain.agent import RunContext
+from agentscope_platform.domain.agent import RunContext, ToolOutcome
 from agentscope_platform.domain.mcp import McpGatewayError, McpToolBinding
 from agentscope_platform.domain.sandbox import (
     BrowserActionReply,
@@ -31,7 +30,7 @@ from agentscope_platform.domain.tool import (
     ToolMetadata,
 )
 from agentscope_platform.domain.workflow import RefundIdentity
-from agentscope_platform.infrastructure.agentscope.tools import GovernedFunctionTool
+from agentscope_platform.infrastructure.agentscope.tools import GovernedFunctionTool, tool_result
 from agentscope_platform.infrastructure.http.models import WorkflowStartReply
 from agentscope_platform.infrastructure.http.platform_client import (
     PlatformClient,
@@ -267,7 +266,10 @@ class GovernedToolset:
         """Call exactly one configured remote tool after a defense-in-depth policy check."""
         context = current_run_context()
         if _contains_forbidden_mcp_context_key(arguments):
-            return self._error("MCP arguments cannot override trusted request context fields.")
+            return tool_result(
+                "MCP arguments cannot override trusted request context fields.",
+                ToolOutcome.REJECTED,
+            )
         try:
             encoded = json.dumps(
                 arguments,
@@ -275,9 +277,11 @@ class GovernedToolset:
                 separators=(",", ":"),
             ).encode("utf-8")
         except (TypeError, ValueError):
-            return self._error("MCP arguments must be a JSON object.")
+            return tool_result("MCP arguments must be a JSON object.", ToolOutcome.REJECTED)
         if len(encoded) > self._settings.agent_mcp_max_arguments_bytes:
-            return self._error("MCP arguments exceed the configured byte limit.")
+            return tool_result(
+                "MCP arguments exceed the configured byte limit.", ToolOutcome.REJECTED
+            )
 
         try:
             result = await self._mcp_gateway.call(
@@ -289,14 +293,21 @@ class GovernedToolset:
             )
         except McpGatewayError as exc:
             record_tool_provider_failure(binding.metadata.name, "mcp")
-            return self._error(f"MCP tool call failed: {exc}")
-        return self._success(result)
+            # 写请求可能在服务端提交后丢失响应。不得将网关错误解释为可安全重试。
+            if not binding.metadata.read_only:
+                return tool_result(
+                    "MCP 写入结果未确认。请按原幂等键核对远端记录。", ToolOutcome.UNCONFIRMED
+                )
+            return tool_result(f"MCP tool call failed: {exc}", ToolOutcome.FAILED)
+        return tool_result(result)
 
     async def browser_open(self, url: str) -> ToolChunk:
         """Open one operator-allowlisted URL in the remote browser."""
         normalized = url.strip()
         if len(normalized) > self._settings.agent_browser_max_input_chars:
-            return self._error("Browser URL exceeds the configured input limit.")
+            return tool_result(
+                "Browser URL exceeds the configured input limit.", ToolOutcome.REJECTED
+            )
         parsed = urlsplit(normalized)
         if (
             parsed.scheme not in {"http", "https"}
@@ -304,9 +315,13 @@ class GovernedToolset:
             or parsed.username is not None
             or parsed.password is not None
         ):
-            return self._error("Browser URL must be an HTTP(S) URL without credentials.")
+            return tool_result(
+                "Browser URL must be an HTTP(S) URL without credentials.", ToolOutcome.REJECTED
+            )
         if parsed.hostname.casefold() not in self._settings.agent_browser_allowed_hosts:
-            return self._error("Browser host is not in the configured allowlist.")
+            return tool_result(
+                "Browser host is not in the configured allowlist.", ToolOutcome.BLOCKED
+            )
         return await self._browser_action(
             "browser_open",
             "open",
@@ -317,9 +332,11 @@ class GovernedToolset:
         """Click matching link text in the current remote browser session."""
         normalized = link_text.strip()
         if not normalized:
-            return self._error("Browser link text must not be blank.")
+            return tool_result("Browser link text must not be blank.", ToolOutcome.REJECTED)
         if len(normalized) > self._settings.agent_browser_max_input_chars:
-            return self._error("Browser link text exceeds the configured input limit.")
+            return tool_result(
+                "Browser link text exceeds the configured input limit.", ToolOutcome.REJECTED
+            )
         return await self._browser_action(
             "browser_click",
             "click",
@@ -329,7 +346,9 @@ class GovernedToolset:
     async def browser_click_xy(self, x: float, y: float) -> ToolChunk:
         """Click bounded coordinates in the current remote browser session."""
         if not all(math.isfinite(value) and 0 <= value <= 10_000 for value in (x, y)):
-            return self._error("Browser coordinates must be finite values from 0 to 10000.")
+            return tool_result(
+                "Browser coordinates must be finite values from 0 to 10000.", ToolOutcome.REJECTED
+            )
         return await self._browser_action(
             "browser_click_xy",
             "click_xy",
@@ -340,9 +359,11 @@ class GovernedToolset:
         """Type bounded text into a selector in the remote browser."""
         normalized_selector = selector.strip()
         if not normalized_selector:
-            return self._error("Browser selector must not be blank.")
+            return tool_result("Browser selector must not be blank.", ToolOutcome.REJECTED)
         if max(len(normalized_selector), len(text)) > self._settings.agent_browser_max_input_chars:
-            return self._error("Browser type input exceeds the configured limit.")
+            return tool_result(
+                "Browser type input exceeds the configured limit.", ToolOutcome.REJECTED
+            )
         return await self._browser_action(
             "browser_type",
             "type",
@@ -361,7 +382,9 @@ class GovernedToolset:
         """Ask the remote browser sandbox to describe the current page."""
         normalized = instruction.strip()
         if len(normalized) > self._settings.agent_browser_max_input_chars:
-            return self._error("Browser vision instruction exceeds the configured limit.")
+            return tool_result(
+                "Browser vision instruction exceeds the configured limit.", ToolOutcome.REJECTED
+            )
         return await self._browser_action(
             "browser_see",
             "see",
@@ -390,7 +413,7 @@ class GovernedToolset:
             )
         except SandboxGatewayError as exc:
             record_tool_provider_failure(tool_name, "browser_sandbox")
-            return self._error(f"Browser sandbox call failed: {exc}")
+            return tool_result(f"Browser sandbox call failed: {exc}", ToolOutcome.FAILED)
         return self._browser_reply(reply)
 
     def _browser_reply(self, reply: BrowserActionReply) -> ToolChunk:
@@ -400,8 +423,9 @@ class GovernedToolset:
                 current_host is None
                 or current_host.casefold() not in self._settings.agent_browser_allowed_hosts
             ):
-                return self._error(
-                    "Browser sandbox returned a URL outside the configured allowlist."
+                return tool_result(
+                    "Browser sandbox returned a URL outside the configured allowlist.",
+                    ToolOutcome.BLOCKED,
                 )
         output = reply.output[: self._settings.agent_browser_max_output_chars]
         lines = [output or "(Browser sandbox returned an empty result)"]
@@ -411,16 +435,18 @@ class GovernedToolset:
             lines.append(f"artifactId: {reply.artifact_id}")
         if reply.truncated or len(reply.output) > self._settings.agent_browser_max_output_chars:
             lines.append("[truncated]")
-        return self._success("\n".join(lines))
+        return tool_result("\n".join(lines))
 
     async def code_exec(self, source: str) -> ToolChunk:
         """Execute bounded Java source in the configured remote code sandbox."""
         context = current_run_context()
         normalized = source.strip()
         if not normalized:
-            return self._error("Code source must not be blank.")
+            return tool_result("Code source must not be blank.", ToolOutcome.REJECTED)
         if len(normalized) > self._settings.agent_code_max_source_chars:
-            return self._error("Code source exceeds the configured character limit.")
+            return tool_result(
+                "Code source exceeds the configured character limit.", ToolOutcome.REJECTED
+            )
         request = CodeExecutionRequest(
             operationId=self._next_operation_id(context, "code_exec"),
             language="java",
@@ -440,20 +466,22 @@ class GovernedToolset:
             )
         except SandboxGatewayError as exc:
             record_tool_provider_failure("code_exec", "code_sandbox")
-            return self._error(f"Code sandbox call failed: {exc}")
+            return tool_result(f"Code sandbox call failed: {exc}", ToolOutcome.FAILED)
 
         output = (reply.output or "")[: self._settings.agent_code_max_output_chars]
         suffix = "\n[truncated]" if reply.truncated else ""
         if reply.status == "TIMED_OUT":
             detail = f"\n{output}" if output else ""
-            return self._error(f"Code execution timed out.{detail}{suffix}")
+            return tool_result(f"Code execution timed out.{detail}{suffix}", ToolOutcome.FAILED)
         if reply.status == "FAILED":
             detail = reply.error or "remote sandbox rejected the execution"
             prefix = f"{output}\n" if output else ""
-            return self._error(f"{prefix}Code execution failed: {detail}{suffix}")
+            return tool_result(
+                f"{prefix}Code execution failed: {detail}{suffix}", ToolOutcome.FAILED
+            )
         if not output:
             output = "Code execution completed without output."
-        return self._success(output + suffix)
+        return tool_result(output + suffix)
 
     def _next_operation_id(self, context: RunContext, tool_name: str) -> str:
         self._operation_sequence += 1
@@ -464,14 +492,18 @@ class GovernedToolset:
         context = current_run_context()
         normalized = message.strip()
         if not normalized:
-            return self._error("诉求为空：message 请填用户明确确认的退款诉求原文。")
+            return tool_result(
+                "诉求为空：message 请填用户明确确认的退款诉求原文。", ToolOutcome.REJECTED
+            )
         if len(normalized) > MAX_REFUND_MESSAGE_CHARS:
-            return self._error(f"诉求过长：message 上限 {MAX_REFUND_MESSAGE_CHARS} 字符。")
+            return tool_result(
+                f"诉求过长：message 上限 {MAX_REFUND_MESSAGE_CHARS} 字符。", ToolOutcome.REJECTED
+            )
 
         # Policy guarantees the key is present. Keeping this check local makes
         # direct adapter calls fail closed if policy code changes later.
         if not context.idempotency_key:
-            return self._error("发起失败：缺少幂等键。")
+            return tool_result("发起失败：缺少幂等键。", ToolOutcome.REJECTED)
         identity = RefundIdentity.from_request(context.idempotency_key, context.identity.user_id)
         try:
             reply = await self._client.start_refund(
@@ -487,7 +519,7 @@ class GovernedToolset:
                 and 400 <= exc.status_code < 500
                 and exc.status_code != 408
             ):
-                return self._error(f"发起失败：{exc}")
+                return tool_result(f"发起失败：{exc}", ToolOutcome.REJECTED)
             # 超时/5xx/无效成功报文都有可能发生在提交之后, 只查原回执, 绝不重发写请求。
             try:
                 receipt = await self._client.refund_receipt(
@@ -499,8 +531,9 @@ class GovernedToolset:
             except PlatformServiceError:
                 receipt = None
             if receipt is None:
-                return self._error(
-                    "退款结果未确认：请求可能已受理。请使用原幂等键和原诉求查询回执，不要换键或无确认重复发起。"
+                return tool_result(
+                    "退款结果未确认：请求可能已受理。请使用原幂等键和原诉求查询回执，不要换键或无确认重复发起。",
+                    ToolOutcome.UNCONFIRMED,
                 )
             reply = receipt
 
@@ -515,7 +548,7 @@ class GovernedToolset:
             or len(normalized) > MAX_REFUND_MESSAGE_CHARS
             or not context.idempotency_key
         ):
-            return self._error("查询失败：需要原诉求和原幂等键。")
+            return tool_result("查询失败：需要原诉求和原幂等键。", ToolOutcome.REJECTED)
         identity = RefundIdentity.from_request(context.idempotency_key, context.identity.user_id)
         try:
             reply = await self._client.refund_receipt(
@@ -525,9 +558,13 @@ class GovernedToolset:
                 context=context,
             )
         except PlatformServiceError:
-            return self._error("退款结果未确认：回执暂不可用，请保留原幂等键。")
+            return tool_result(
+                "退款结果未确认：回执暂不可用，请保留原幂等键。", ToolOutcome.UNCONFIRMED
+            )
         if reply is None:
-            return self._error("退款结果未确认：尚无可读取的提交回执，不代表请求未受理。")
+            return tool_result(
+                "退款结果未确认：尚无可读取的提交回执，不代表请求未受理。", ToolOutcome.UNCONFIRMED
+            )
         return self._refund_reply(reply)
 
     def _refund_reply(self, reply: WorkflowStartReply) -> ToolChunk:
@@ -544,18 +581,7 @@ class GovernedToolset:
             )
         if reply.deduplicated:
             lines.append("（该诉求此前已发起过，返回的是已存在的流程，未重复发起。）")
-        return self._success("\n".join(lines))
-
-    @staticmethod
-    def _success(value: str) -> ToolChunk:
-        return ToolChunk(content=[TextBlock(text=value)])
-
-    @staticmethod
-    def _error(value: str) -> ToolChunk:
-        return ToolChunk(
-            content=[TextBlock(text=value)],
-            state=ToolResultState.ERROR,
-        )
+        return tool_result("\n".join(lines), ToolOutcome.workflow(reply.status))
 
 
 def _contains_forbidden_mcp_context_key(value: object) -> bool:

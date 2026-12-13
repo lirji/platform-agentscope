@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -72,6 +73,31 @@ class AgentRunRequest(BaseModel):
     webhook_url: str | None = Field(default=None, alias="webhookUrl")
 
 
+class ToolOutcome(StrEnum):
+    """工具执行结果。工作流结束不代表退款已批准或支付完成。"""
+
+    SUCCESS = "SUCCESS"
+    NO_DATA = "NO_DATA"
+    BLOCKED = "BLOCKED"
+    REJECTED = "REJECTED"
+    FAILED = "FAILED"
+    UNCONFIRMED = "UNCONFIRMED"
+    WAITING_APPROVAL = "WAITING_APPROVAL"
+    COMPLETED = "COMPLETED"
+
+    @property
+    def is_error(self) -> bool:
+        return self in (self.BLOCKED, self.REJECTED, self.FAILED, self.UNCONFIRMED)
+
+    @classmethod
+    def workflow(cls, status: str) -> "ToolOutcome":
+        if status == cls.WAITING_APPROVAL:
+            return cls.WAITING_APPROVAL
+        if status == cls.COMPLETED:
+            return cls.COMPLETED
+        return cls.UNCONFIRMED
+
+
 class AgentStep(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -80,6 +106,9 @@ class AgentStep(BaseModel):
     action: str = ""
     action_input: str = Field(default="", alias="actionInput")
     observation: str = ""
+    business_outcome: ToolOutcome | None = Field(
+        default=None, alias="businessOutcome", exclude_if=lambda value: value is None
+    )
 
 
 class ExecutionVersions(BaseModel):

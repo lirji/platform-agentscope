@@ -1,0 +1,8 @@
+{
+  "executionMode": "stub_only",
+  "legacyAction": "analytics_sql",
+  "candidateTool": "analytics_sql",
+  "providerReply": {"question": "delete", "sql": null, "rowCount": 0, "rows": [], "answer": null, "guardBlocked": true},
+  "legacyObservation": "查询被安全护栏拦截，未执行。请换一个只读、限定本租户数据的问法。",
+  "businessOutcome": "BLOCKED"
+}

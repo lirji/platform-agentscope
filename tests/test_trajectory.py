@@ -104,3 +104,34 @@ def test_repeated_action_is_detected_and_recorded() -> None:
     collector.mark_loop()
     assert collector.steps()[-1].action == "rag_search"
     assert "stopped: action repeated 3x" in collector.steps()[-1].observation
+
+
+def test_tool_outcome_is_from_event_not_text_and_errors_cannot_be_success() -> None:
+    collector = TrajectoryCollector()
+    for index, (state, code) in enumerate(
+        [
+            (ToolResultState.ERROR, "BLOCKED"),
+            (ToolResultState.ERROR, "SUCCESS"),
+            (ToolResultState.SUCCESS, "WAITING_APPROVAL"),
+            (ToolResultState.SUCCESS, "untrusted"),
+        ]
+    ):
+        events = tool_events(str(index), "demo", "{}", "SUCCESS")
+        for event in events[:-1]:
+            collector.consume(event)  # type: ignore[arg-type]
+        collector.consume(
+            ToolResultEndEvent(
+                reply_id="r",
+                tool_call_id=str(index),
+                state=state,
+                metadata={"businessOutcome": code, "private": "hidden"},
+            )
+        )
+    steps = [step.model_dump(by_alias=True) for step in collector.steps()]
+    assert [step.get("businessOutcome") for step in steps] == [
+        "BLOCKED",
+        "FAILED",
+        "WAITING_APPROVAL",
+        None,
+    ]
+    assert "hidden" not in str(steps)

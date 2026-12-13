@@ -208,6 +208,7 @@ async def test_side_effect_mcp_tool_denies_before_provider(
         reset_run_context(token)
 
     assert result.state == ToolResultState.ERROR
+    assert result.metadata["businessOutcome"] == "REJECTED"
     assert reason in text(result)
     assert gateway.calls == []
 
@@ -255,3 +256,47 @@ async def test_mcp_provider_failure_is_sanitized_and_not_retried() -> None:
     assert result.state == ToolResultState.ERROR
     assert text(result) == "MCP tool call failed: mcp provider unavailable"
     assert len(gateway.calls) == 1
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "high"])
+@pytest.mark.parametrize(
+    "field,value", [("requiresConfirmation", "never"), ("idempotency", "none")]
+)
+def test_write_binding_cannot_disable_confirmation_or_idempotency(
+    level: str, field: str, value: str
+) -> None:
+    bindings = json.loads(binding_json(read_only=False))
+    bindings[0]["metadata"].update({"sideEffect": level, field: value})
+    with pytest.raises(ValidationError, match="write tools"):
+        McpToolBinding.model_validate(bindings[0])
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            agent_mcp_enabled=True,
+            agent_mcp_url="https://mcp.example.test/mcp",
+            agent_mcp_tools_json=json.dumps(bindings),
+            agent_confirmation_secret=SecretStr(CONFIRMATION_SECRET),
+            agent_downstream_jwt_secret=SecretStr(DOWNSTREAM_SECRET),
+        )
+
+
+@pytest.mark.parametrize("failure,outcome", [(None, "SUCCESS"), ("timeout", "UNCONFIRMED")])
+async def test_confirmed_write_keeps_idempotency_and_calls_provider_once(
+    failure: str | None, outcome: str
+) -> None:
+    configured = settings(read_only=False)
+    gateway = FakeMcpGateway(error=failure)
+    tools = GovernedToolset(
+        configured,
+        PlatformClient(configured),
+        mcp_gateway=gateway,
+        confirmation_consumer=PassingConfirmationConsumer(),
+    )
+    token = bind_run_context(context(confirmed=True, idempotency_key="request-42"))
+    try:
+        result = await tools.tools()[0].call(arguments={})
+    finally:
+        reset_run_context(token)
+    assert result.metadata["businessOutcome"] == outcome
+    assert len(gateway.calls) == 1
+    assert gateway.calls[0][3].idempotency_key == "request-42"

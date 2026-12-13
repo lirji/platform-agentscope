@@ -56,6 +56,7 @@ async def test_session_persists_redacted_progress_and_resumes_after_failure() ->
                     action="rag_search",
                     actionInput="alice@example.com",
                     observation="call 13800138000",
+                    businessOutcome="FAILED",
                 ),
             ),
         ),
@@ -80,6 +81,7 @@ async def test_session_persists_redacted_progress_and_resumes_after_failure() ->
     assert "13800138000" not in paused.model_dump_json()
     assert completed.status is AgentSessionStatus.SUCCEEDED
     assert runner.checkpoints[1] == tuple(paused.steps)
+    assert runner.checkpoints[1][0].business_outcome == "FAILED"
     assert "must-not-be-persisted" not in completed.model_dump_json()
 
 

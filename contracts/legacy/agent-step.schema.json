@@ -1,4 +1,21 @@
 {
+  "$defs": {
+    "ToolOutcome": {
+      "description": "工具执行结果。工作流结束不代表退款已批准或支付完成。",
+      "enum": [
+        "SUCCESS",
+        "NO_DATA",
+        "BLOCKED",
+        "REJECTED",
+        "FAILED",
+        "UNCONFIRMED",
+        "WAITING_APPROVAL",
+        "COMPLETED"
+      ],
+      "title": "ToolOutcome",
+      "type": "string"
+    }
+  },
   "properties": {
     "action": {
       "default": "",
@@ -9,6 +26,17 @@
       "default": "",
       "title": "Actioninput",
       "type": "string"
+    },
+    "businessOutcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ToolOutcome"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "n": {
       "title": "N",

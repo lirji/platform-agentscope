@@ -162,6 +162,8 @@ Critic 失败沿用质量评审脱敏 502。流式 Reflexion 不创建持久任�
 
 请求只允许一个 `Idempotency-Key`。重复、空白或格式不合法时返回 400。跨 Java Agent 与 AgentScope 的新退款使用 `refund-v1:` 前缀，签发确认与执行时均携带完整键。其他键沿用旧映射。详见[退款跨后端重试与回滚](governed-tools.md#退款跨后端重试与回滚)。
 
+AgentScope 的 AgentStep 新增可选字段 `businessOutcome`。旧步骤无需补值。调用方应将步骤级结果与会话停止原因分别处理，详见[工具业务结果](governed-tools.md#工具业务结果)。
+
 ## 10.1 MCP 工具绑定
 
 `contracts/boundaries/mcp-tool-binding.schema.json` 定义运维配置中的远端 server/tool 到本地

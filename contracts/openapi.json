@@ -654,6 +654,16 @@
             "title": "Actioninput",
             "type": "string"
           },
+          "businessOutcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "n": {
             "title": "N",
             "type": "integer"
@@ -988,6 +998,21 @@
         ],
         "title": "ToolConfirmationRequest",
         "type": "object"
+      },
+      "ToolOutcome": {
+        "description": "工具执行结果。工作流结束不代表退款已批准或支付完成。",
+        "enum": [
+          "SUCCESS",
+          "NO_DATA",
+          "BLOCKED",
+          "REJECTED",
+          "FAILED",
+          "UNCONFIRMED",
+          "WAITING_APPROVAL",
+          "COMPLETED"
+        ],
+        "title": "ToolOutcome",
+        "type": "string"
       },
       "ValidationError": {
         "properties": {

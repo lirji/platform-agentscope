@@ -18,7 +18,12 @@ from agentscope.event import (
 )
 from agentscope.types import ReplyFinishedReason
 
-from agentscope_platform.domain.agent import AgentStep, AgentTrajectory, ExecutionVersions
+from agentscope_platform.domain.agent import (
+    AgentStep,
+    AgentTrajectory,
+    ExecutionVersions,
+    ToolOutcome,
+)
 
 
 @dataclass(slots=True)
@@ -80,7 +85,17 @@ class TrajectoryCollector:
                 pending.result_text += event.delta
         elif isinstance(event, ToolResultEndEvent):
             state = event.state.value if hasattr(event.state, "value") else str(event.state)
-            self._finish_tool(event.tool_call_id, state)
+            # 不解析模型文本或透传任意元数据。框架错误优先于相矛盾的成功标记。
+            code = event.metadata.get("businessOutcome")
+            try:
+                outcome = ToolOutcome(code) if isinstance(code, str) else None
+            except ValueError:
+                outcome = None
+            if state == "denied":
+                outcome = ToolOutcome.REJECTED
+            elif state != "success" and (outcome is None or not outcome.is_error):
+                outcome = ToolOutcome.FAILED
+            self._finish_tool(event.tool_call_id, state, outcome)
         elif isinstance(event, ModelCallEndEvent):
             self.input_tokens += event.input_tokens
             self.output_tokens += event.output_tokens
@@ -153,15 +168,15 @@ class TrajectoryCollector:
             return "ERROR"
         return "DONE"
 
-    def _finish_tool(self, tool_call_id: str, state: str) -> None:
+    def _finish_tool(self, tool_call_id: str, state: str, outcome: ToolOutcome | None) -> None:
         pending = self._pending.get(tool_call_id)
         if pending is None or pending.finished:
             return
         if not pending.result_text and state != "success":
             pending.result_text = f"(tool {state})"
-        self._finish_pending(pending)
+        self._finish_pending(pending, outcome)
 
-    def _finish_pending(self, pending: _PendingTool) -> None:
+    def _finish_pending(self, pending: _PendingTool, outcome: ToolOutcome | None = None) -> None:
         pending.finished = True
         self._completed.append(
             (
@@ -172,6 +187,7 @@ class TrajectoryCollector:
                     action=pending.name,
                     actionInput=_legacy_action_input(pending.input_json),
                     observation=pending.result_text,
+                    businessOutcome=outcome,
                 ),
             )
         )

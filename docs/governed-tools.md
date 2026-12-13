@@ -90,6 +90,27 @@ AgentScope 客户端不自动重试 `refund_start`。Java 将 `dedupeId` 写入 
 返回原实例，同键改参数返回 409，创建失败不占用键，跨租户键空间独立。这里保证的是 workflow-service
 接收边界的强幂等；不把后续外部支付系统描述成 exactly-once，真正退款执行仍需支付方自己的幂等键。
 
+## 工具业务结果
+
+`/agent/run` 返回的步骤、DAG 内的 Agent 步骤和会话检查点可包含 `businessOutcome`。例如 SQL 被拦截时，模型仍可能正常结束本轮对话。调用方可按步骤判断查询是否执行。
+
+```json
+{"stopReason":"DONE","steps":[{"n":1,"action":"analytics_sql","businessOutcome":"BLOCKED","observation":"查询被安全护栏拦截，未执行。请换一个只读、限定本租户数据的问法。"}]}
+```
+
+| 业务码 | 含义 |
+| --- | --- |
+| `SUCCESS` | 工具正常返回。远端工具返回的文本不作为业务事实证明 |
+| `NO_DATA` | 查询正常结束且没有匹配记录 |
+| `BLOCKED` | 安全护栏拦截，未取得可用结果 |
+| `REJECTED` | 参数、权限、确认或业务请求被拒绝 |
+| `FAILED` | 工具执行或依赖调用出错 |
+| `UNCONFIRMED` | 无法确认写入或工作流结果。保留原键核对，避免自动重发 |
+| `WAITING_APPROVAL` | 等待人工审批 |
+| `COMPLETED` | 工作流已结束。批准、拒绝或支付结果须核对权威记录 |
+
+结果来自工具事件，调用方不要解析自然语言推断状态。旧步骤或没有可识别业务码的成功事件省略该字段。遇到缺失字段按未知处理。会话恢复保留已有业务码。工具失败不会直接把整轮 `stopReason` 改为失败。
+
 ## MCP 配置与边界
 
 MCP 只支持远端 Streamable HTTP，禁止 stdio、本地子进程和未经配置的动态工具。启用时 URL
@@ -105,8 +126,10 @@ AGENT_MCP_TOOLS_JSON='[{"serverId":"weather","remoteName":"get_weather","descrip
 不会把远端 discovery 结果自动交给模型。`platform.agent.*` 会在配置加载时拒绝，避免经 Java
 interop 再调用 AgentScope 形成递归。
 
-只读 MCP 工具可按 scope 自动执行；有副作用的 MCP 工具必须声明副作用等级、确认要求和
-幂等策略，并通过签名 grant 确认本地工具名及完整 FunctionTool 参数（MCP 形态为
+只读 MCP 工具可按 scope 自动执行。所有写工具（含 low、medium、high）必须配置
+`requiresConfirmation=always` 和 `idempotency=request_key` 或 `business_key`。任一缺失或关闭会在配置加载时失败。
+两种策略均要求调用方提供 `Idempotency-Key`。远端须按 `platform/idempotencyKey` 自行保证去重。
+通过签名 grant 确认本地工具名及完整 FunctionTool 参数（MCP 形态为
 `{"arguments": {...}}`）。调用只发送配置中的远端
 工具名和模型参数，可信身份、trace、确认和幂等键由请求上下文控制；模型参数若包含
 tenant/user/token/trace/confirmation/idempotency 覆盖字段会在本地拒绝。
@@ -178,3 +201,9 @@ Browser/Code 分别通过 `AGENT_BROWSER_ENABLED=false`、`AGENT_CODE_EXEC_ENABL
 
 如果 Agent 主链出现广泛回归，按整服务回滚手册把路由切回保留的 Java `agent-service`。
 已经成功发起的流程不得通过静默重试或路由回切再次执行。
+
+### 写工具配置升级与回滚
+
+升级前检查所有 MCP 白名单。缺少确认或幂等能力的写工具先从白名单移除，不能将其改标为只读。
+如需回滚，先停用不满足约束的绑定，保留原始业务键、确认消费记录和在途回执。旧版本不输出
+`businessOutcome`，依赖该字段的下游先切换到兼容读取模式。保留已修复依赖版本和审计门禁。

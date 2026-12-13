@@ -221,6 +221,7 @@ class AgentSessionService:
                     action=cls._safe_text(step.action, 128),
                     actionInput=cls._safe_text(step.action_input, 16_000),
                     observation=cls._safe_text(step.observation, 32_000),
+                    businessOutcome=step.business_outcome,
                 )
             )
         return safe

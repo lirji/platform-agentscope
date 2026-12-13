@@ -45,7 +45,7 @@ class ToolPolicyReason(StrEnum):
 class ToolMetadata(BaseModel):
     """Language-neutral safety contract for one Agent tool."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", frozen=True)
 
     name: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")
     read_only: bool = Field(alias="readOnly")
@@ -67,6 +67,10 @@ class ToolMetadata(BaseModel):
                 raise ValueError("read-only tools cannot require confirmation")
         elif self.side_effect is SideEffectLevel.NONE:
             raise ValueError("write tools must declare a side-effect level")
+        elif self.requires_confirmation is not ConfirmationRequirement.ALWAYS:
+            raise ValueError("write tools require explicit confirmation")
+        elif self.idempotency is IdempotencyStrategy.NONE:
+            raise ValueError("write tools require an idempotency strategy")
         if (
             self.retry_policy is RetryPolicy.IDEMPOTENT_TRANSIENT
             and self.idempotency is IdempotencyStrategy.NONE

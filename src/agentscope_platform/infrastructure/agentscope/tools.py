@@ -8,10 +8,20 @@ from agentscope.tool import FunctionTool, ToolChunk
 from agentscope_platform.application.confirmation import ToolConfirmationUnavailableError
 from agentscope_platform.application.ports import ToolConfirmationConsumer
 from agentscope_platform.core.context import current_run_context
+from agentscope_platform.domain.agent import ToolOutcome
 from agentscope_platform.domain.tool import ToolMetadata, ToolPolicy, ToolPolicyReason
 from agentscope_platform.infrastructure.observability.governed_tool_metrics import (
     record_tool_policy_denied,
 )
+
+
+def tool_result(text: str, outcome: ToolOutcome = ToolOutcome.SUCCESS) -> ToolChunk:
+    """业务码随工具事件传递。保留框架对成功分块的默认合并行为。"""
+    return ToolChunk(
+        content=[TextBlock(text=text)],
+        state=ToolResultState.ERROR if outcome.is_error else ToolResultState.RUNNING,
+        metadata={"businessOutcome": outcome.value},
+    )
 
 
 class GovernedFunctionTool(FunctionTool):
@@ -93,10 +103,7 @@ class GovernedFunctionTool(FunctionTool):
 
     @staticmethod
     def _denied(message: str) -> ToolChunk:
-        return ToolChunk(
-            content=[TextBlock(text=message)],
-            state=ToolResultState.ERROR,
-        )
+        return tool_result(message, ToolOutcome.REJECTED)
 
     @staticmethod
     def _permission_arguments(

@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 from agentscope.message import TextBlock, ToolResultState
@@ -174,23 +177,16 @@ async def test_order_schema_and_analytics_preserve_legacy_observations() -> None
     assert text(schema) == "id bigint"
     assert "数据: {n=0, ok=true}; {n=1, ok=true}" in text(analytics)
     assert "...(共 11 行)" in text(analytics)
+    assert analytics.metadata["businessOutcome"] == "SUCCESS"
     assert text(analytics).endswith("解读: 共 11 行")
 
 
-async def test_analytics_guard_block_is_not_reported_as_tool_error() -> None:
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(
-            200,
-            json={
-                "question": "delete",
-                "sql": None,
-                "rowCount": 0,
-                "rows": [],
-                "answer": None,
-                "guardBlocked": True,
-            },
-        )
+async def test_analytics_guard_block_is_reported_as_blocked() -> None:
+    case = json.loads(
+        (Path(__file__).parents[1] / "eval/baseline/analytics-guard-outcome.json").read_text()
     )
+    assert case["executionMode"] == "stub_only"
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=case["providerReply"]))
     settings = Settings()
     tools = ReadonlyToolset(settings, PlatformClient(settings, transport))
     token = bind_run_context(context())
@@ -199,8 +195,9 @@ async def test_analytics_guard_block_is_not_reported_as_tool_error() -> None:
     finally:
         reset_run_context(token)
 
-    assert result.state == ToolResultState.RUNNING
-    assert "安全护栏拦截" in text(result)
+    assert result.state == ToolResultState.ERROR
+    assert result.metadata["businessOutcome"] == case["businessOutcome"]
+    assert text(result) == case["legacyObservation"]
 
 
 async def test_analytics_external_planner_runs_only_as_shadow() -> None:
@@ -358,3 +355,19 @@ async def test_workflow_tasks_translates_approve_scope_failure() -> None:
 
     assert result.state == ToolResultState.ERROR
     assert "approve scope" in text(result)
+
+
+async def test_missing_order_is_distinct_from_invalid_input_and_provider_failure() -> None:
+    settings = Settings()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404 if request.url.path.endswith("/101") else 503)
+
+    tools = ReadonlyToolset(settings, PlatformClient(settings, httpx.MockTransport(handle)))
+    token = bind_run_context(context())
+    try:
+        results = [await tools.order_query(number) for number in ("101", " ", "102")]
+    finally:
+        reset_run_context(token)
+    assert [r.metadata["businessOutcome"] for r in results] == ["NO_DATA", "REJECTED", "FAILED"]
+    assert [r.state == ToolResultState.ERROR for r in results] == [False, True, True]
