@@ -95,3 +95,14 @@ gh attestation verify "oci://${IMAGE}" \
 HIGH/CRITICAL 记录。按 [Debian 公告](https://security-tracker.debian.org/tracker/CVE-2026-13221)
 将其加入已有包定向安全升级，并在构建中断言至少 `5.36.0-7+deb12u4`。保留 Bookworm 和
 原 PCRE2 补丁，不改变扫描严重度、忽略规则或发布条件。
+
+## 2026-12-14 运行时依赖与镜像
+
+[原始审计](https://github.com/lirji/platform-agentscope/actions/runs/49133150648)报告 43 条记录。
+更新锁文件中的 aiohttp、certifi、MCP 及 OpenTelemetry 系列后，本地
+`uv --preview-features audit audit --locked --no-dev` 覆盖 107 个包，未报告已知漏洞。
+
+[后续镜像扫描](https://github.com/lirji/platform-agentscope/actions/runs/49135300484)还列出 20 个有修复版本的 Debian 包。
+构建和运行阶段共用固定摘要的 Python 3.12.16 Bookworm 镜像。运行阶段要求软件源索引更新成功，
+在同一发行版内升级已安装包，保留 PCRE2 和 Perl 版本下限。最终结果以该提交的 Trivy 报告为准。
+若需回滚，选择已通过同等扫描的历史镜像，不关闭扫描或放宽严重度。
