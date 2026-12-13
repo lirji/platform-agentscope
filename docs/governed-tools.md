@@ -66,6 +66,19 @@ curl -X POST http://localhost:8085/agent/process/run \
 Python 调 Java 时只发送 `message/chatId/dedupeId`，租户、用户和 trace 继续通过已验证内部
 token 与 trace header 传播。
 
+## 退款跨后端重试与回滚
+
+新业务若需要在 Java Agent 与 AgentScope 之间重试，从首次签发确认开始就用同一个带前缀的键，例如 `Idempotency-Key: refund-v1:order-101-42`。每笔独立退款分配一个租户内唯一的新键。整个键（含前缀）最长 128 个字符。授权仍绑定原始键、用户和精确参数。再次发起写入需要新的确认，已消费的授权不能重放。
+
+| 调用方提供的键 | 工作流 chatId | 工作流 dedupeId |
+| --- | --- | --- |
+| 以 `refund-v1:` 开头 | `default`，与 Java Agent 缺省值相同 | `agent-refund-` 加完整键的 UTF-8 SHA-256 小写十六进制摘要 |
+| 其他已有键 | `agent:<userId>` | 原始键，仅限原 AgentScope 路径重试 |
+
+发起、超时后自动查回执和显式调用 `refund_receipt` 使用同一映射。保持租户、用户和退款原文一致。回执未找到时先人工核对，禁止换键或切到另一种映射补发。幂等范围只覆盖审批实例创建，异步提交和模型推理仍可能多次执行。
+
+上线前确认历史业务未使用该前缀，并等所有承接该流量的副本都支持新协议再启用。历史业务不要补前缀。若旧系统已使用该前缀，先隔离历史请求并核对账本。回滚时先停止新键发起，将在途新键保留在支持该协议的版本上查回执，核对完再回滚。不要把新键交给旧 AgentScope 写入。离线对照样例见 [Java 退款请求](../eval/baseline/refund-java-v1.json)。
+
 ## 状态语义
 
 - `COMPLETED`：Java 工作流判定低风险并自动受理。

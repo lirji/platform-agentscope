@@ -192,7 +192,8 @@ def test_legacy_tool_name_confirmation_header_is_rejected() -> None:
     assert response.json()["detail"] == "legacy tool-name confirmation is not supported"
 
 
-async def test_confirmation_grant_is_consumed_once_before_provider_call() -> None:
+@pytest.mark.parametrize("key", ["refund-request-42", "refund-v1:order-101-42"])
+async def test_confirmation_grant_is_consumed_once_before_provider_call(key: str) -> None:
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -219,7 +220,7 @@ async def test_confirmation_grant_is_consumed_once_before_provider_call() -> Non
         identity=TenantIdentity("acme", "alice", frozenset({"agent"})),
         internal_token="internal",
         trace_id="trace",
-        idempotency_key="refund-request-42",
+        idempotency_key=key,
     )
     issued = confirmation_service.issue(
         tool.metadata,

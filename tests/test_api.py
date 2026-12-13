@@ -957,3 +957,26 @@ def test_sibling_generation_failure_is_sanitized() -> None:
         "traceId": "sibling-trace",
     }
     assert "provider secret" not in response.text
+
+
+def test_refund_rejects_ambiguous_keys_before_grant_or_submission() -> None:
+    runner = FakeRunner()
+    client = TestClient(create_app(settings(), runner))
+    for path in (
+        "/agent/run",
+        "/agent/process/run",
+        "/agent/process/run/async",
+        "/agent/tool-confirmations",
+    ):
+        response = client.post(
+            path,
+            json={"goal": "退款"},
+            headers=[
+                ("X-Internal-Token", internal_token()),
+                ("Idempotency-Key", "refund-v1:first"),
+                ("Idempotency-Key", "second"),
+            ],
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "invalid idempotency key"
+    assert runner.context is None

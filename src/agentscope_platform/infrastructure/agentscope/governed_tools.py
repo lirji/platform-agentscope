@@ -30,6 +30,7 @@ from agentscope_platform.domain.tool import (
     SideEffectLevel,
     ToolMetadata,
 )
+from agentscope_platform.domain.workflow import RefundIdentity
 from agentscope_platform.infrastructure.agentscope.tools import GovernedFunctionTool
 from agentscope_platform.infrastructure.http.models import WorkflowStartReply
 from agentscope_platform.infrastructure.http.platform_client import (
@@ -469,14 +470,14 @@ class GovernedToolset:
 
         # Policy guarantees the key is present. Keeping this check local makes
         # direct adapter calls fail closed if policy code changes later.
-        dedupe_id = context.idempotency_key
-        if not dedupe_id:
+        if not context.idempotency_key:
             return self._error("发起失败：缺少幂等键。")
+        identity = RefundIdentity.from_request(context.idempotency_key, context.identity.user_id)
         try:
             reply = await self._client.start_refund(
                 message=normalized,
-                chat_id=f"agent:{context.identity.user_id}",
-                dedupe_id=dedupe_id,
+                chat_id=identity.chat_id,
+                dedupe_id=identity.dedupe_id,
                 context=context,
             )
         except PlatformServiceError as exc:
@@ -491,8 +492,8 @@ class GovernedToolset:
             try:
                 receipt = await self._client.refund_receipt(
                     message=normalized,
-                    chat_id=f"agent:{context.identity.user_id}",
-                    dedupe_id=dedupe_id,
+                    chat_id=identity.chat_id,
+                    dedupe_id=identity.dedupe_id,
                     context=context,
                 )
             except PlatformServiceError:
@@ -515,11 +516,12 @@ class GovernedToolset:
             or not context.idempotency_key
         ):
             return self._error("查询失败：需要原诉求和原幂等键。")
+        identity = RefundIdentity.from_request(context.idempotency_key, context.identity.user_id)
         try:
             reply = await self._client.refund_receipt(
                 message=normalized,
-                chat_id=f"agent:{context.identity.user_id}",
-                dedupe_id=context.idempotency_key,
+                chat_id=identity.chat_id,
+                dedupe_id=identity.dedupe_id,
                 context=context,
             )
         except PlatformServiceError:

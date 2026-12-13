@@ -34,11 +34,12 @@ def _confirmation_tokens(request: Request) -> tuple[str, ...]:
 
 
 def _idempotency_key(request: Request) -> str | None:
-    raw = request.headers.get(IDEMPOTENCY_KEY_HEADER)
-    if raw is None or not raw.strip():
+    # 不允许上游与本服务从重复请求头中选择不同的业务键。
+    values = request.headers.getlist(IDEMPOTENCY_KEY_HEADER)
+    if not values:
         return None
-    value = raw.strip()
-    if _IDEMPOTENCY_KEY.fullmatch(value) is None:
+    value = values[0].strip()
+    if len(values) != 1 or _IDEMPOTENCY_KEY.fullmatch(value) is None:
         raise HTTPException(status_code=400, detail="invalid idempotency key")
     return value
 

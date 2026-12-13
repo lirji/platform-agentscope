@@ -1,0 +1,9 @@
+{
+  "executionMode": "stub_only",
+  "idempotencyKey": "refund-v1:order-101-42",
+  "workflowRequest": {
+    "chatId": "default",
+    "dedupeId": "agent-refund-733ff6784e02a78fd0ff368abf5c18910266974aa6b7af82fa92d76e5a6ed7b3",
+    "message": "订单 101 退款"
+  }
+}

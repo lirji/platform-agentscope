@@ -1,5 +1,15 @@
 # Codex Progress
 
+## 2026-12-14 退款跨后端重试
+
+- Java 基线为 langchain4j-platform 的 e69eb30。AgentScope 以 `refund-v1:` 前缀选择 Java 的账本身份。发起和查回执共用映射，其他键保持旧规则。一次性确认仍绑定原始键，重复或空白请求头返回 400。
+- Ruff、格式检查、Mypy、契约快照、供应链配置、上线手册和数据集校验通过。pytest 620 项通过，覆盖率 90.38%，1 条警告。离线影子测试 8 例通过。Java 编译产物与 Python 适配器分别以 HTTP 替身核对了 eval/baseline/refund-java-v1.json 中的发起和回执参数。
+- 未切生产流量，未调用真实退款服务。启用前须排除历史前缀冲突和旧副本混用，回滚见 docs/governed-tools.md。Git 交付以远程 main 包含本次提交为准，远程 CI 另查。
+
+---
+
+以下为上一项评估文档任务记录。
+
 ## 任务目标
 
 将 AgentScope 项目优势、不足与业务接入评估写入文档，更新入口并完成 Git 交付。

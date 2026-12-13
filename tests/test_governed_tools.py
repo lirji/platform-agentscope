@@ -283,3 +283,68 @@ async def test_missing_receipt_does_not_prove_failure_and_read_tool_never_starts
     assert paths == ["/workflow/refund/receipt"]
     assert "不代表请求未受理" in text(result)
     assert result.state == ToolResultState.ERROR
+
+
+async def test_java_refund_replay_and_lost_response_use_identical_ledger_identity() -> None:
+    import asyncio
+    from pathlib import Path
+
+    case = json.loads((Path(__file__).parents[1] / "eval/baseline/refund-java-v1.json").read_text())
+    assert case["executionMode"] == "stub_only"
+    key = case["idempotencyKey"]
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tenant_token = request.headers["X-Internal-Token"]
+        action = request.url.path.split("/")[-1]
+        calls.append((tenant_token, action))
+        assert json.loads(request.content) == case["workflowRequest"]
+        if action == "start" and tenant_token == "token-acme":
+            raise httpx.ReadTimeout("lost", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "instanceId": f"wf-{tenant_token}",
+                "status": "WAITING_APPROVAL",
+                "deduplicated": True,
+            },
+        )
+
+    async def run(tenant: str, read_only: bool = False) -> str:
+        settings = enabled_settings()
+        tools = GovernedToolset(settings, PlatformClient(settings, httpx.MockTransport(handler)))
+        token = bind_run_context(context(tenant=tenant, idempotency_key=key))
+        try:
+            invoke = tools.refund_receipt if read_only else tools.refund_start
+            await asyncio.sleep(0)
+            return text(await invoke(" 订单 101 退款 "))
+        finally:
+            reset_run_context(token)
+
+    first, other, concurrent = await asyncio.gather(run("acme"), run("globex"), run("acme"))
+    assert concurrent == first
+    assert "wf-token-acme" in first and "wf-token-globex" in other
+    assert key not in first + other
+    assert await run("acme", True) == first
+    assert calls.count(("token-acme", "start")) == 2
+    assert calls.count(("token-acme", "receipt")) == 3
+    assert calls.count(("token-globex", "start")) == 1
+
+
+async def test_java_key_conflict_never_falls_back_to_legacy_write() -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(409, text="private details")
+
+    settings = enabled_settings()
+    tools = GovernedToolset(settings, PlatformClient(settings, httpx.MockTransport(handler)))
+    token = bind_run_context(context(idempotency_key="refund-v1:order-101-42"))
+    try:
+        result = await tools.refund_start("改写后的退款诉求")
+    finally:
+        reset_run_context(token)
+    assert result.state == ToolResultState.ERROR
+    assert "409" in text(result) and "private details" not in text(result)
+    assert calls == ["/workflow/refund/start"]
