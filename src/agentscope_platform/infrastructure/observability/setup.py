@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 import structlog
 from fastapi import FastAPI
@@ -48,7 +49,9 @@ def configure_tracing(app: FastAPI, settings: Settings) -> None:
 
     FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
     if not _httpx_instrumented:
-        HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+        # 新版探针通过无类型的单例构造器创建。只依赖无参工厂和公开的 instrument 接口。
+        factory: Callable[[], HTTPXClientInstrumentor] = HTTPXClientInstrumentor
+        factory().instrument(tracer_provider=provider)
         _httpx_instrumented = True
 
 
