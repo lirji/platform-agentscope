@@ -214,3 +214,111 @@ def test_factory_bounds_output_and_requires_dedicated_credential() -> None:
         build_openai_chat_model(settings(), temperature=0, stream=False, max_retries=1)
     with pytest.raises(ValidationError, match="dedicated"):
         settings(internal_jwt_secret=settings().token_budget_service_secret)
+
+
+@pytest.mark.parametrize("statuses", [(429, 200), (429, 429), (503, 503), (503, 429), (403,)])
+async def test_only_definite_denial_allows_one_smaller_reservation(statuses):
+    attempts = []
+    calls = []
+    settlements = []
+
+    def handle(req):
+        data = json.loads(req.content)
+        if req.url.path.endswith("settlements"):
+            settlements.append(data)
+            return httpx.Response(204)
+        status = statuses[len(attempts)]
+        attempts.append(data)
+        return httpx.Response(
+            status,
+            json={
+                "operationId": data["operationId"],
+                "day": datetime.now(UTC).date().isoformat(),
+                "reservedTokens": data["tokens"],
+            },
+        )
+
+    async def invoke(messages, **kwargs):
+        calls.append(kwargs)
+        return response()
+
+    config = settings(token_budget_fallback_output_tokens=128)
+    authority = BudgetAuthorityClient(config, httpx.MockTransport(handle))
+    with run_context(context()):
+        call = budgeted_call(invoke, authority, config, [], output_limit=1024)
+        if statuses[-1] == 200:
+            await call
+            assert calls == [{"max_completion_tokens": 128}]
+            assert settlements[0]["operationId"] == attempts[1]["operationId"]
+            assert settlements[0]["actualTokens"] == 30
+        else:
+            with pytest.raises(ModelBudgetError):
+                await call
+            assert not calls and not settlements
+    assert len(attempts) == len(statuses)
+    if statuses[0] == 429:
+        assert attempts[0]["tokens"] - attempts[1]["tokens"] == 896
+        assert attempts[0]["operationId"] != attempts[1]["operationId"]
+
+
+async def test_sdk_sends_reduced_cap_once_even_on_provider_error(monkeypatch):
+    from agentscope_platform.infrastructure.agentscope import budget_model
+
+    attempts = []
+
+    def handle(req):
+        if req.url.path.endswith("reservations"):
+            body = json.loads(req.content)
+            if body["tokens"] > 2000:
+                return httpx.Response(429)
+            return httpx.Response(
+                200,
+                json={
+                    "operationId": body["operationId"],
+                    "reservedTokens": body["tokens"],
+                    "day": datetime.now(UTC).date().isoformat(),
+                },
+            )
+        attempts.append(json.loads(req.content)["max_completion_tokens"])
+        return httpx.Response(503, json={"error": {"message": "provider offline"}})
+
+    config = settings(
+        token_budget_fallback_output_tokens=128, gateway_api_key=SecretStr("fake-key")
+    )
+    transport = httpx.MockTransport(handle)
+    authority = BudgetAuthorityClient(config, transport)
+    monkeypatch.setattr(budget_model, "BudgetAuthorityClient", lambda _: authority)
+    model = build_openai_chat_model(config, temperature=0, stream=False, max_retries=0)
+    async with httpx.AsyncClient(transport=transport) as client:
+        model.client_kwargs["http_client"] = client
+        with run_context(context()), pytest.raises(Exception, match=r"503|retries"):
+            await model([UserMsg(name="u", content="test")])
+    assert attempts == [128]
+    assert model.parameters.max_tokens == 4096
+
+
+async def test_model_cost_counts_only_final_usage_outside_dag(monkeypatch):
+    from decimal import Decimal
+    from unittest.mock import Mock
+
+    from agentscope_platform.infrastructure.agentscope import diagnostic_model
+
+    cost, calls = Mock(), Mock()
+    monkeypatch.setattr(diagnostic_model, "_cost", cost)
+    monkeypatch.setattr(diagnostic_model, "_calls", calls)
+
+    async def chunks():
+        early = response()
+        early.is_last = False
+        yield early
+        yield response()
+
+    async def delegate():
+        return chunks()
+
+    stream = await diagnostic_model.observed_model_call(
+        delegate, model="demo", input_rate=Decimal(1), output_rate=Decimal(2)
+    )
+    assert len([part async for part in stream]) == 2
+    cost.add.assert_called_once_with(0.00005, {"model": "demo"})
+    calls.add.assert_called_once_with(1, {"model": "demo", "status": "DONE", "pricing": "priced"})

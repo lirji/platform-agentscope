@@ -104,6 +104,7 @@ from agentscope_platform.infrastructure.observability.setup import (
 from agentscope_platform.infrastructure.persistence.agent_session import (
     build_agent_session_store,
 )
+from agentscope_platform.infrastructure.persistence.dag_capacity import RedisDagCapacity
 from agentscope_platform.infrastructure.sandbox.client import HttpRemoteSandboxGateway
 from agentscope_platform.infrastructure.security.internal_jwt import InternalJwtVerifier
 from agentscope_platform.infrastructure.security.tool_confirmation import (
@@ -196,9 +197,22 @@ def create_app(
         max_reserved_tokens=app_settings.agent_dag_max_reserved_tokens,
         max_evidence_chars=app_settings.agent_dag_max_evidence_chars,
     )
+    capacity_url = app_settings.agent_dag_capacity_redis_url.get_secret_value()
+    shared_capacity = (
+        RedisDagCapacity(
+            capacity_url,
+            app_settings.agent_dag_capacity_namespace,
+            app_settings.agent_dag_max_parallel_workers,
+            app_settings.agent_dag_tenant_max_workers,
+            app_settings.agent_dag_timeout_seconds,
+        )
+        if capacity_url
+        else None
+    )
     dag_capacity = DagWorkerCapacity(
         app_settings.agent_dag_max_parallel_workers,
         app_settings.agent_dag_tenant_max_workers,
+        shared=shared_capacity.acquire if shared_capacity else None,
         max_inflight=app_settings.agent_dag_max_inflight_workers,
         max_tenant_inflight=app_settings.agent_dag_tenant_max_inflight_workers,
     )
@@ -322,6 +336,8 @@ def create_app(
             yield
         finally:
             await task_manager.shutdown()
+            if shared_capacity:
+                await shared_capacity.close()
             await platform_client.close()
             await mcp_gateway.close()
             await sandbox_gateway.close()

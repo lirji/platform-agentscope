@@ -1,5 +1,11 @@
 # Codex Progress
 
+## 2026-12-14 DAG 跨副本容量与模型费用
+
+- 优化 DAG 可启用 Redis 共享槽位。Java 日预算首次明确拒绝后可选缩短输出再申请一次。两项默认关闭。优化模式或共享预算下已关闭 OpenAI 底层重试。配置、指标与回滚见 docs/dag-orchestration.md。
+- 本机 dev_infra Redis 双客户端争用、取消、过期回收和六个只读 DAG 对照场景通过。全量 647 项通过，覆盖率 90.70%，1 条警告。Ruff、Mypy、依赖审计、契约快照、八例离线影子测试、Compose、打包与 SBOM 通过。
+- 未调用真实模型或部署。预算验证使用 Java 接口模拟响应。生产启用前需统一同组副本配置并验证 Redis 可用性。远程 CI 以提交为准。
+
 ## 2026-12-14 退款发起恢复
 
 - Java 端 d741776 引入 workflow V5 和默认关闭的持久调度。AgentScope 仅在明确启用后为已确认的 refund-v1: 键签发短时委托。见 docs/governed-tools.md。接管范围始于意图落库，不开放只读 Worker 的写权限。

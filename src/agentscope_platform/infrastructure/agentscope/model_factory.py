@@ -31,6 +31,12 @@ def build_openai_chat_model(
     model_type = (
         BudgetedOpenAIChatModel if settings.token_budget_enabled else ClosingOpenAIChatModel
     )
+    client_options: dict[str, float | int] = {}
+    if timeout_seconds is not None:
+        client_options["timeout"] = timeout_seconds
+    if settings.token_budget_enabled or settings.agent_dag_optimization_enabled:
+        # AgentScope 和 OpenAI 客户端各有重试机制。一次预留只允许一次供应商请求。
+        client_options["max_retries"] = 0
     model = model_type(
         credential=credential,
         model=settings.gateway_model,
@@ -41,7 +47,7 @@ def build_openai_chat_model(
         ),
         stream=stream,
         max_retries=max_retries,
-        client_kwargs=({"timeout": timeout_seconds} if timeout_seconds is not None else None),
+        client_kwargs=client_options or None,
     )
     if isinstance(model, BudgetedOpenAIChatModel):
         model.budget_settings = settings

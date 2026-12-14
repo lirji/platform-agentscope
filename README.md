@@ -115,6 +115,10 @@ Java 服务分离管理端口时，为 `ASYNC_TASK`、`KNOWLEDGE`、`ANALYTICS`�
 可选 `AGENT_DAG_OPTIMIZATION_ENABLED=true` 启用失败依赖跳过、就绪调度、无工具汇总、
 整体预算和有条件结果复用；inline 默认关闭，API/worker 默认开启并启用[节点持久恢复](docs/dag-recovery.md)。
 
+多副本可通过 `AGENT_DAG_CAPACITY_REDIS_URL` 共享 DAG worker 槽位。
+租户日预算沿用 Java 计量服务，可选在额度不足时缩短模型输出。
+两项默认关闭，配置与回滚见[跨副本容量和模型费用](docs/dag-orchestration.md#跨副本容量和模型费用)。
+
 `/agent/dag/plan-run` 会先生成通用 DAG；`/agent/analyst/run` 使用“先探表后取数”的
 只读数据分析 Planner。两者都复用相同 DAG 引擎。
 

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 
 
@@ -24,9 +24,11 @@ class DagWorkerCapacity:
         total: int,
         per_tenant: int,
         *,
+        shared: Callable[[str], AbstractAsyncContextManager[None]] | None = None,
         max_inflight: int = 128,
         max_tenant_inflight: int = 32,
     ) -> None:
+        self._shared = shared
         self._global = asyncio.Semaphore(max(1, total))
         self._per_tenant = max(1, min(per_tenant, total))
         self._tenants: dict[str, _TenantSlots] = {}
@@ -49,7 +51,8 @@ class DagWorkerCapacity:
         self._inflight += 1
         try:
             async with slots.semaphore, self._global:
-                yield
+                async with self._shared(tenant_id) if self._shared else nullcontext():
+                    yield
         finally:
             slots.users -= 1
             self._inflight -= 1

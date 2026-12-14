@@ -90,11 +90,20 @@ worker 的 AgentScope max steps、timeout、token budget 和 loop 策略继续�
 | `AGENT_DAG_MAX_EVIDENCE_CHARS` | 48000 | 模型证据输入字符上限 |
 | `AGENT_DAG_RESULT_REUSE_TTL_SECONDS` | 30 | 只读证据复用时长，0 禁用 |
 
-超限分别为 HTTP 429 `AGENT_DAG_BUDGET_EXCEEDED`、504 `AGENT_DAG_DEADLINE_EXCEEDED`、503 `AGENT_DAG_CAPACITY_EXCEEDED`，都携带 traceId。并发/排队限制是每进程的 DAG worker 限制，不是所有端点或跨副本全局配额；模型总预算覆盖本 DAG 的所有模型角色。模型事实正确性仍需业务评测，代码门禁只能确定节点执行状态。
+超限分别为 HTTP 429 `AGENT_DAG_BUDGET_EXCEEDED`、504 `AGENT_DAG_DEADLINE_EXCEEDED`、503 `AGENT_DAG_CAPACITY_EXCEEDED`，都携带 traceId。默认按进程限制 DAG worker，排队上限始终按进程计算；模型总预算覆盖本 DAG 的所有模型角色。模型事实正确性仍需业务评测，代码门禁只能确定节点执行状态。
 
 轮内复用不等于持久恢复。节点恢复的中央契约、失败窗口及演练前置条件见 [恢复设计](delivery/dag-optimization/RECOVERY_DESIGN.md)。
 
 关闭优化开关即可回退调度/质量/复用新语义；已经发生的外部写入不会被回退撤销。异步对非 DONE 综合结果记为 FAILED 是独立正确性修复，完整回退需恢复上一应用版本。无需数据库迁移或删除任何任务数据。
+
+## 跨副本容量和模型费用
+
+- 开启优化模式后，通过密钥注入 `AGENT_DAG_CAPACITY_REDIS_URL`（redis 或 rediss）。同组副本使用同一个 Redis 库、`AGENT_DAG_CAPACITY_NAMESPACE` 和相同上限。不同环境应使用独立命名空间。仅部分副本开启时无法保证整体上限。
+- 通用和 Process DAG 的 worker 先取本地槽位，再原子申请共享槽位。默认总数 8、单租户 2，分别由 `AGENT_DAG_MAX_PARALLEL_WORKERS` 和 `AGENT_DAG_TENANT_MAX_WORKERS` 控制。单租户上限小于总数时可给其他租户保留空间。跨副本不排队，不保证 FIFO。规划、汇总和普通单 Agent 请求不占共享槽位。
+- 共享槽位已满或 Redis 不可用时，同步入口返回现有 503 容量错误。Redis 需允许 EVAL、TIME 和有序集合及过期操作。租约使用 Redis 时钟，时长为 DAG 总超时加 30 秒。正常退出和取消按随机持有者标识释放。进程崩溃后等待租约回收。Redis 丢失键或执行器超过租约仍未停止时可能短暂超限。
+- Java 租户日预算仍由 `TOKEN_BUDGET_ENABLED` 控制。可将 `TOKEN_BUDGET_FALLBACK_OUTPUT_TOKENS` 设为 128 等小于输出上限的正数。仅首次预留明确返回 429 且当前输出上限更大时，保留输入估算、缩小输出并用新操作号申请一次。拒绝或故障不放行。DAG 内部仍按原上限保守预留。启用预算或优化模式时关闭底层 OpenAI 自动重试。响应缺失完整用量时保留原预留。
+- OpenTelemetry 的 `agent_dag_shared_capacity_events` 区分 admitted、tenant、global、unavailable 和 release_failed。`agent_model_budget_events` 记录明确拒绝和缩短输出获批次数。`agent_model_calls` 按模型、状态及 pricing 统计，unknown 表示用量未知，unpriced 表示没有配置价格。明确设置 `AGENT_DAG_COST_RATES_CONFIGURED=true` 及输入输出每百万 token 美元单价后，`agent_model_estimated_cost_usd` 按完整终态用量估算，覆盖规划与评审。与运行级费用指标有重叠，不能相加。
+- 回退时将输出降级值设为 0，清空容量 URL 后重启同组副本。再按需关闭优化模式。无需清库或迁移。离线测试使用模拟模型，设置本机 dev_infra 的 `DAG_REDIS_TEST_PASSWORD` 后运行 `uv run pytest tests/test_shared_capacity.py tests/test_budget_model.py` 可同时核验双客户端竞争。
 
 ## 旧/新结构双跑
 

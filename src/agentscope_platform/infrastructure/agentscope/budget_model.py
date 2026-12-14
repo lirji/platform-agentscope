@@ -11,6 +11,7 @@ import httpx
 import jwt
 from agentscope.message import Msg
 from agentscope.model import ChatResponse, FinishedReason, OpenAIChatModel
+from opentelemetry import metrics
 
 from agentscope_platform.core.config import Settings
 from agentscope_platform.core.context import current_run_context
@@ -26,6 +27,15 @@ from agentscope_platform.infrastructure.agentscope.dag_budget_model import dag_b
 
 class ModelBudgetError(RuntimeError):
     """预算准入/结算失败, 不能以零消耗或绕过额度处理。"""
+
+
+class _ReservationDenied(ModelBudgetError):
+    """首个请求明确拒绝时, 才允许申请较小的额度。"""
+
+
+_decisions = metrics.get_meter("agentscope_platform.budget").create_counter(
+    "agent_model_budget_events"
+)
 
 
 @dataclass(frozen=True)
@@ -125,6 +135,9 @@ class BudgetAuthorityClient:
                     response = await client.post(
                         url, json=payload, headers={"Authorization": f"Bearer {token}"}
                     )
+                    if action == "reserve" and response.status_code == 429 and attempt == 0:
+                        _decisions.add(1, {"decision": "denied"})
+                        raise _ReservationDenied("budget authority rejected reserve: HTTP 429")
                     if response.status_code == 503 and attempt == 0:
                         continue
                     if response.status_code not in {200, 204}:
@@ -158,7 +171,7 @@ async def budgeted_call(
         raise ModelBudgetError("model input exceeds budget limit")
     if output_limit < 1 or output_limit > settings.token_budget_max_output_tokens:
         raise ModelBudgetError("model output exceeds budget limit")
-    if any(key in kwargs for key in ("max_tokens", "max_completion_tokens")):
+    if any(key in kwargs for key in ("max_tokens", "max_completion_tokens", "extra_body")):
         raise ModelBudgetError("model output override bypasses budget limit")
     # 非文本输入另预留保守额度; 真正的提供商 usage 可能超估算, 结算仍记录全量。
     media = sum(
@@ -167,10 +180,17 @@ async def budgeted_call(
         for block in (msg.content if isinstance(msg.content, list) else [])
         if getattr(block, "type", "text") not in {"text", "tool_call", "tool_result", "thinking"}
     )
-    reservation = await authority.reserve(
-        context,
-        size + len(messages) * 256 + output_limit + media * settings.token_budget_media_allowance,
-    )
+    overhead = size + len(messages) * 256 + media * settings.token_budget_media_allowance
+    try:
+        reservation = await authority.reserve(context, overhead + output_limit)
+    except _ReservationDenied:
+        fallback = settings.token_budget_fallback_output_tokens
+        if not 0 < fallback < output_limit:
+            raise
+        # 只缩小本次调用, 保留完整输入预留, 避免修改并发共享的模型参数。
+        reservation = await authority.reserve(context, overhead + fallback)
+        kwargs["max_completion_tokens"] = fallback
+        _decisions.add(1, {"decision": "reduced"})
     response = await delegate(messages, **kwargs)
 
     async def settle(result: ChatResponse) -> None:

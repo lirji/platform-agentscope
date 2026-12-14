@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     token_budget_service_secret: SecretStr = SecretStr("")
     token_budget_timeout_seconds: float = Field(default=2, gt=0, le=10)
     token_budget_max_input_bytes: int = Field(default=131_072, ge=1, le=524_288)
+    token_budget_fallback_output_tokens: int = Field(default=0, ge=0, le=131_072)
     token_budget_max_output_tokens: int = Field(default=4_096, ge=1, le=131_072)
     token_budget_media_allowance: int = Field(default=16_384, ge=0, le=65_536)
     agent_max_steps: int = Field(default=8, ge=1, le=100)
@@ -74,6 +75,8 @@ class Settings(BaseSettings):
     agent_dag_max_tasks: int = Field(default=6, ge=1, le=100)
     # inline 保留旧模式; 持久化角色在校验时默认启用优化, 显式配置优先。
     agent_dag_optimization_enabled: bool = False
+    agent_dag_capacity_redis_url: SecretStr = SecretStr("")
+    agent_dag_capacity_namespace: str = Field(default="default", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     agent_dag_tenant_max_workers: int = Field(default=2, ge=1, le=32)
     agent_dag_max_inflight_workers: int = Field(default=128, ge=1, le=1024)
     agent_dag_tenant_max_inflight_workers: int = Field(default=32, ge=1, le=1024)
@@ -311,6 +314,17 @@ class Settings(BaseSettings):
                 self.async_task_dag_recovery_enabled = True
             if "agent_dag_optimization_enabled" not in self.model_fields_set:
                 self.agent_dag_optimization_enabled = True
+        capacity_url = self.agent_dag_capacity_redis_url.get_secret_value()
+        if capacity_url and (
+            not self.agent_dag_optimization_enabled
+            or not capacity_url.startswith(("redis://", "rediss://"))
+        ):
+            raise ValueError("shared DAG capacity requires optimized workers and Redis URL")
+        if self.token_budget_fallback_output_tokens and (
+            not self.token_budget_enabled
+            or self.token_budget_fallback_output_tokens >= self.token_budget_max_output_tokens
+        ):
+            raise ValueError("fallback requires active token budget and a lower output limit")
         if self.agent_dag_optimization_enabled and (
             self.agent_dag_max_inflight_workers < self.agent_dag_max_parallel_workers
             or self.agent_dag_tenant_max_inflight_workers < self.agent_dag_tenant_max_workers

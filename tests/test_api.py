@@ -1007,3 +1007,18 @@ def test_run_preserves_step_outcome_without_relabeling_completed_turn() -> None:
     assert body["stopReason"] == "DONE"
     assert body["steps"][0]["businessOutcome"] == "BLOCKED"
     assert "businessOutcome" not in body["steps"][1]
+
+
+def test_shared_capacity_outage_preserves_dag_error_contract() -> None:
+    config = settings(
+        agent_dag_optimization_enabled=True,
+        agent_dag_capacity_redis_url=SecretStr("redis://127.0.0.1:1"),
+    )
+    with TestClient(create_app(config, FakeRunner())) as client:
+        result = client.post(
+            "/agent/dag/run",
+            json={"goal": "read", "tasks": [{"id": "a", "description": "read"}]},
+            headers={"X-Internal-Token": internal_token(), "X-Trace-Id": "busy"},
+        )
+    assert result.status_code == 503
+    assert result.json() == {"error": "AGENT_DAG_CAPACITY_EXCEEDED", "traceId": "busy"}
