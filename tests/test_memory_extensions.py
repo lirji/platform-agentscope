@@ -235,3 +235,22 @@ def test_memory_defaults_and_explicit_rollback():
     )
     assert not off.memory_auto_extract_enabled and not off.memory_qdrant_url
     assert not settings(**redis, memory_chat_enabled=False).memory_chat_enabled
+
+
+@pytest.mark.parametrize("enabled,facts", [(True, ["喜欢茶"]), (True, []), (False, ["旧内容"])])
+async def test_memory_inventory_uses_current_authorized_snapshot_only(enabled, facts):
+    class Current(Profiles):
+        async def recall(self, context):
+            return Profile(
+                tenantId="acme", userId="alice", enabled=enabled, generation=5, facts=facts
+            )
+
+    gen = Generator("unexpected")
+    store = Store()
+    service = ChatMemoryService(store, gen, Current(), 5, auto_extract=True)
+    answer = await service.chat(
+        ChatRequest(chatId="web", message="现在有什么记忆吗\uff1f"), context()
+    )
+    assert ("喜欢茶" if enabled and facts else "暂无" if enabled else "已停用") in answer.reply
+    assert "旧内容" not in answer.reply and answer.preference_status == "none"
+    assert not gen.calls and not hasattr(store, "history")
