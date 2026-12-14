@@ -431,3 +431,9 @@ async def diagnostic_worker_slot(slot: AbstractAsyncContextManager[None]) -> Asy
             with operation.waiting():
                 await stack.enter_async_context(slot)
         yield
+
+
+def current_task_id() -> str | None:
+    """仅中心调度执行期间有效, 用户输入和 DAG 节点名不参与绑定。"""
+    task = _task_metadata.get()
+    return task.task_id if task else None

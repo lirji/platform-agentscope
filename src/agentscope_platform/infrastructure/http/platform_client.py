@@ -7,8 +7,9 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel
 
-from agentscope_platform.application.chat_memory import MemoryUnavailable, Profile, Proposal
+from agentscope_platform.application.chat_memory import MemoryUnavailable, Profile, Proposal, Usage
 from agentscope_platform.application.memory_extraction import ExtractedFact
+from agentscope_platform.application.scoped_memory import Scoped
 from agentscope_platform.core.config import Settings
 from agentscope_platform.core.deadline import outbound_deadline_epoch_ms
 from agentscope_platform.domain.agent import RunContext
@@ -78,6 +79,49 @@ class PlatformClient:
             if self._settings.memory_qdrant_url:
                 url += "/index-pool" if self._settings.memory_index_read else "/pool"
             return await self._get("conversation", url, context, Profile)
+        except PlatformServiceError as exc:
+            raise MemoryUnavailable from exc
+
+    async def scoped(self, context: RunContext, role: str, key: str) -> Scoped:
+        """调度器签名绑定本轮 JWT, 任务号不能从公网请求体透传。"""
+        secret = self._settings.internal_jwt_secret.get_secret_value()
+        if not secret or not context.internal_token or not self._settings.memory_scopes_enabled:
+            raise MemoryUnavailable
+        timestamp = int(time.time())
+        message = f"memory-scope-v1\n{timestamp}\n{role}\n{key}\n{context.internal_token}"
+        signature = hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+        url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory/scoped"
+        try:
+            result = await self._post(
+                "conversation",
+                url,
+                {"role": role, "key": key, "timestamp": timestamp, "signature": signature},
+                context,
+                Scoped,
+            )
+        except PlatformServiceError as exc:
+            raise MemoryUnavailable from exc
+        if (result.tenant, result.user) != (
+            context.identity.tenant_id,
+            context.identity.user_id,
+        ) or not (len(result.ids) == len(result.versions) == len(result.facts)):
+            raise MemoryUnavailable
+        return result
+
+    async def used(
+        self, context: RunContext, generation: int, ids: list[int], versions: list[int]
+    ) -> bool:
+        url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory/used"
+        try:
+            return (
+                await self._post(
+                    "conversation",
+                    url,
+                    {"generation": generation, "recordIds": ids, "versions": versions},
+                    context,
+                    Usage,
+                )
+            ).valid
         except PlatformServiceError as exc:
             raise MemoryUnavailable from exc
 

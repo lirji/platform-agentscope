@@ -142,6 +142,56 @@ class MemoryRanker:
                 log.warning("memory vector cleanup failed")
                 _events.add(1, {"status": "cleanup_failed"})
 
+    async def nearest(
+        self, query: str, facts: list[str], context: RunContext, record_ids: list[int]
+    ) -> list[float]:
+        """只查询本人的已授权点。缺索引时管理页明确报错, 不伪造相似度。"""
+        if not self.settings.memory_index_read or self.slots.locked():
+            raise MemoryUnavailable
+        try:
+            async with self.slots, asyncio.timeout(6):
+                return await self._scores(query, facts, context, record_ids)
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            OverflowError,
+            ModelBudgetError,
+        ) as exc:
+            raise MemoryUnavailable from exc
+
+    async def _scores(
+        self, query: str, facts: list[str], context: RunContext, record_ids: list[int]
+    ) -> list[float]:
+        ids = list(self._points(context, record_ids, facts)[1])
+        vector = (await self._vectors([query], context))[0]
+        reply = await self.qdrant.post(
+            self.collection + "/points/query",
+            json={
+                "query": vector,
+                "filter": {"must": [{"has_id": ids}]},
+                "limit": len(ids),
+                "with_payload": False,
+                "with_vector": False,
+                "params": {"exact": True},
+            },
+        )
+        hits = reply.raise_for_status().json()["result"]["points"]
+        scores = {hit["id"]: hit["score"] for hit in hits}
+        if (
+            len(hits) != len(ids)
+            or set(scores) != set(ids)
+            or any(
+                type(score) not in (float, int) or not -1.0001 <= score <= 1.0001
+                for score in scores.values()
+            )
+        ):
+            raise ValueError("invalid or incomplete index")
+        return [scores[key] for key in ids]
+
     async def rank(
         self, query: str, facts: list[str], context: RunContext, record_ids: list[int] | None = None
     ) -> list[str]:
@@ -160,31 +210,8 @@ class MemoryRanker:
                 if self.settings.memory_index_read:
                     if record_ids is None:
                         return facts
-                    ids = list(self._points(context, record_ids, facts)[1])
-                    vector = (await self._vectors([query], context))[0]
-                    reply = await self.qdrant.post(
-                        self.collection + "/points/query",
-                        json={
-                            "query": vector,
-                            "filter": {"must": [{"has_id": ids}]},
-                            "limit": len(ids),
-                            "with_payload": False,
-                            "with_vector": False,
-                            "params": {"exact": True},
-                        },
-                    )
-                    hits = reply.raise_for_status().json()["result"]["points"]
-                    if len(hits) != len(ids) or {hit["id"] for hit in hits} != set(ids):
-                        raise ValueError("incomplete index")
-                    # 仅使用授权点的分数。混合排序先恢复 Java 顺序, 不能用向量命中顺序推算新近程度。
+                    aligned = await self._scores(query, facts, context, record_ids)
                     if mode == "hybrid":
-                        scores = {hit["id"]: hit["score"] for hit in hits}
-                        if any(
-                            type(score) not in (float, int) or not -1.0001 <= score <= 1.0001
-                            for score in scores.values()
-                        ):
-                            raise ValueError("invalid cosine score")
-                        aligned = [scores[key] for key in ids]
                         # 大画像的分词可能阻塞事件循环。复用已有并发上限, 不按条创建任务。
                         if sum(map(len, facts)) > 65536:
                             order = await asyncio.to_thread(hybrid_order, query, facts, aligned)
@@ -192,8 +219,9 @@ class MemoryRanker:
                             order = hybrid_order(query, facts, aligned)
                         ranked = [facts[i] for i in order]
                     else:
-                        by_id = dict(zip(ids, facts, strict=True))
-                        ranked = [by_id[hit["id"]] for hit in hits]
+                        ranked = [
+                            facts[i] for i in sorted(range(len(facts)), key=lambda i: -aligned[i])
+                        ]
                     _events.add(1, {"status": "indexed", "mode": mode})
                     return ranked
                 vectors = await self._vectors([query, *facts], context)

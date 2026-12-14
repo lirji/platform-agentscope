@@ -9,6 +9,7 @@ from agentscope_platform.application.dag_recovery import (
     recovery_scope,
 )
 from agentscope_platform.application.ports import ProgressSink
+from agentscope_platform.application.scoped_memory import bindings, bound
 from agentscope_platform.domain.agent import AgentRunRequest, RunContext
 from agentscope_platform.domain.async_task import (
     READONLY_TASK_KINDS,
@@ -120,6 +121,22 @@ class ReadOnlyTaskWorker:
             )
 
         async def execute(progress: ProgressSink) -> Any:
+            source = (
+                self.container.dag_service.memory
+                if self.container.settings.memory_scopes_enabled
+                else None
+            )
+            if source is None or kind == AgentTaskKind.PROCESS:
+                return await resume(progress, {})
+            roles = ("assistant",) if kind == AgentTaskKind.RUN else ("worker", "synthesis")
+            grants = await bindings(source, context, roles)
+            with bound(grants):
+                result = await resume(progress, {"memory": grants})
+                if grants != await bindings(source, context, roles):
+                    raise ValueError("memory authorization changed")
+                return result
+
+        async def resume(progress: ProgressSink, extra: dict[str, Any]) -> Any:
             if task.kind not in RECOVERABLE_TASK_KINDS:
                 return await execute_body(progress)
             settings = self.container.settings
@@ -130,6 +147,7 @@ class ReadOnlyTaskWorker:
             )
             binding = fingerprint(
                 {
+                    **extra,
                     "taskId": task.task_id,
                     "kind": task.kind,
                     "input": task.input,

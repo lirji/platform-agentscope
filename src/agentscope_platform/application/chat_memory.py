@@ -15,6 +15,7 @@ from agentscope_platform.application.dag import READONLY_DAG_TOOLS, AgentDagAppl
 from agentscope_platform.application.memory_extraction import PROMPT, ExtractedFact, verified_facts
 from agentscope_platform.application.ports import TextGenerationError, TextGenerator
 from agentscope_platform.application.privacy import redact_pii
+from agentscope_platform.application.scoped_memory import Source, bindings, bound
 from agentscope_platform.application.service import AgentApplicationService
 from agentscope_platform.domain.agent import AgentRunReply, AgentRunRequest, RunContext
 from agentscope_platform.domain.dag import AgentDagRunReply, AgentDagRunRequest
@@ -36,6 +37,9 @@ class ChatRequest(BaseModel):
 
 
 class ChatReply(BaseModel):
+    references: list[int] = Field(
+        default_factory=list, alias="memoryReferences", exclude_if=lambda v: not v
+    )
     reply: str
     preference_status: Literal["none", "pending", "declined", "unknown"] = Field(
         alias="preferenceStatus"
@@ -58,7 +62,13 @@ class IndexBatch(BaseModel):
         return self
 
 
+class Usage(BaseModel):
+    valid: bool
+
+
 class Profile(BaseModel):
+    versions: list[int] | None = Field(default=None, max_length=1000)
+    auto_extract: bool = Field(default=True, alias="autoExtract")
     model_config = ConfigDict(strict=True)
     tenant_id: str = Field(alias="tenantId")
     user_id: str = Field(alias="userId")
@@ -71,6 +81,10 @@ class Profile(BaseModel):
 
     @model_validator(mode="after")
     def validate_pool(self) -> "Profile":
+        if self.versions is not None and (
+            self.record_ids is None or len(self.versions) != len(self.facts)
+        ):
+            raise ValueError("invalid memory versions")
         if self.record_ids is not None:
             IndexBatch(recordIds=self.record_ids, facts=self.facts)
         elif len(self.facts) > 50:
@@ -91,6 +105,9 @@ class Proposal(BaseModel):
 
 
 class Profiles(Protocol):
+    async def used(
+        self, context: RunContext, generation: int, ids: list[int], versions: list[int]
+    ) -> bool: ...
     async def recall(self, context: RunContext) -> Profile: ...
     async def propose_batch(
         self, context: RunContext, chat_id: str, facts: list[ExtractedFact], generation: int
@@ -152,6 +169,7 @@ class ChatMemoryService:
         timeout: float,
         *,
         ranker: Ranker | None = None,
+        scopes: Source | None = None,
         auto_extract: bool = False,
         multi_extract: bool = False,
     ) -> None:
@@ -160,6 +178,7 @@ class ChatMemoryService:
         self.profiles = profiles
         self.timeout = timeout
         self.ranker = ranker
+        self.scopes = scopes
         self.auto_extract = auto_extract
         self.multi_extract = multi_extract
 
@@ -207,6 +226,8 @@ class ChatMemoryService:
                         # 旧请求不可越过用户清除操作重新写入候选。
                         if latest.generation != profile.generation or not latest.enabled:
                             profile = profile.model_copy(update={"enabled": False})
+                        else:
+                            profile = latest
                         limit = min(limit, latest.recall_limit)
                         pinned = 0
                         rest = latest.facts if profile.enabled else []
@@ -222,9 +243,29 @@ class ChatMemoryService:
                     facts.append(fact)
             if profile and profile.recall_limit is None:
                 facts.reverse()
+            if (
+                facts
+                and profile
+                and profile.versions is not None
+                and profile.record_ids
+                and self.profiles
+            ):
+                positions = [profile.facts.index(fact) for fact in facts]
+                ids = [profile.record_ids[i] for i in positions]
+                versions = [profile.versions[i] for i in positions]
+                if not await self.profiles.used(context, profile.generation, ids, versions):
+                    raise MemoryConflict
             # 只读工具结果可能随部门或 scope 变化而失去访问权。变化后不复用旧轮次。
             access = sha256(
-                json.dumps([context.identity.department, sorted(context.identity.scopes)]).encode()
+                json.dumps(
+                    [
+                        context.identity.department,
+                        sorted(context.identity.scopes),
+                        profile.generation if profile else None,
+                        profile.enabled if profile else None,
+                        sorted(profile.record_ids or []) if profile else None,
+                    ]
+                ).encode()
             ).hexdigest()
             if turn.history.access != access:
                 turn = Turn(History(access=access), turn.save)
@@ -255,9 +296,19 @@ class ChatMemoryService:
         context: RunContext,
         chat_id: str,
     ) -> AgentDagRunReply:
-        """整张同步 DAG 只读取一次记忆, 并行节点共享只读快照。"""
+        """同步 DAG 共享个人画像, 私有授权逐节点复核。"""
         async with self._turn(context, chat_id, request.goal or "") as (turn, _, facts):
-            result = await service.run(request, self._scoped(context, turn, facts))
+            if self.scopes:
+                grants = await bindings(self.scopes, context, ("worker", "synthesis"))
+                with bound(grants):
+                    result = await service.run(request, self._scoped(context, turn, facts))
+                    if grants != await bindings(self.scopes, context, ("worker", "synthesis")):
+                        raise MemoryConflict
+                # 私有节点输出不得写入其他角色可读的会话历史。
+                if any(ids for _, ids, _ in grants.values()):
+                    return result
+            else:
+                result = await service.run(request, self._scoped(context, turn, facts))
             if result.synthesis.stop_reason == "DONE" and result.accepted_by_threshold:
                 await turn.save(turn.history.append(result.goal, result.synthesis.final_answer))
             return result
@@ -272,7 +323,16 @@ class ChatMemoryService:
         """目标原文保持不变。历史不携带确认授权, 不允许触发写工具。"""
         async with self._turn(context, chat_id, request.goal) as (turn, _, facts):
             scoped = self._scoped(context, turn, facts)
-            result = await service.run(request, scoped)
+            if self.scopes:
+                grants = await bindings(self.scopes, context, ("assistant",))
+                with bound(grants):
+                    result = await service.run(request, scoped)
+                    if grants != await bindings(self.scopes, context, ("assistant",)):
+                        raise MemoryConflict
+                if grants["assistant"][1]:
+                    return result
+            else:
+                result = await service.run(request, scoped)
             if result.stop_reason == "DONE":
                 await turn.save(turn.history.append(result.goal, result.final_answer))
             return result
@@ -289,6 +349,20 @@ class ChatMemoryService:
         )
         query = "" if inventory else request.message
         async with self._turn(context, request.chat_id, query) as (turn, profile, facts):
+            refs = (
+                [profile.record_ids[profile.facts.index(f)] for f in facts]
+                if profile and profile.record_ids
+                else []
+            )
+            session = None
+            if self.scopes and profile and profile.enabled:
+                session = await self.scopes.scoped(context, "session", request.chat_id)
+                if session.generation != profile.generation:
+                    raise MemoryConflict
+                for fact, record in zip(session.facts, session.ids, strict=True):
+                    if len(json.dumps([*facts, fact], ensure_ascii=False).encode()) <= 4096:
+                        facts.append(fact)
+                        refs.append(record)
             if inventory:
                 if not profile:
                     answer = "当前仅支持会话记忆。未连接长期记忆服务。"
@@ -303,7 +377,7 @@ class ChatMemoryService:
                         "本次可用的已确认长期记忆如下。完整列表请查看「管理记忆」。\n\n"
                         + "\n".join(lines)
                     )
-                return ChatReply(reply=answer, preferenceStatus="none")
+                return ChatReply(memoryReferences=refs, reply=answer, preferenceStatus="none")
             payload = json.dumps(
                 {
                     "history": turn.history.model_dump(exclude={"access"}),
@@ -321,9 +395,19 @@ class ChatMemoryService:
                 payload,
                 context,
             )
-            await turn.save(turn.history.append(request.message, reply))
+            if session and self.scopes and session.facts:
+                if session != await self.scopes.scoped(context, "session", request.chat_id):
+                    raise MemoryConflict
+            else:
+                await turn.save(turn.history.append(request.message, reply))
         preference: str | list[ExtractedFact] | None = request.preference
-        if not preference and self.auto_extract and profile and profile.enabled:
+        if (
+            not preference
+            and self.auto_extract
+            and profile
+            and profile.enabled
+            and profile.auto_extract
+        ):
             preference = await self._extract(
                 request.message,
                 replace(
@@ -331,9 +415,9 @@ class ChatMemoryService:
                 ),
             )
         if not preference:
-            return ChatReply(reply=reply, preferenceStatus="none")
+            return ChatReply(memoryReferences=refs, reply=reply, preferenceStatus="none")
         if not profile or not profile.enabled or not self.profiles:
-            return ChatReply(reply=reply, preferenceStatus="declined")
+            return ChatReply(memoryReferences=refs, reply=reply, preferenceStatus="declined")
         try:
             if isinstance(preference, list):
                 proposal = await self.profiles.propose_batch(
@@ -345,9 +429,11 @@ class ChatMemoryService:
                 )
         except MemoryUnavailable:
             # 网络中断时无法判定候选是否落库。已提交的对话不能因此重放。
-            return ChatReply(reply=reply, preferenceStatus="unknown")
+            return ChatReply(memoryReferences=refs, reply=reply, preferenceStatus="unknown")
         return ChatReply(
-            reply=reply, preferenceStatus="pending" if proposal.pending else "declined"
+            memoryReferences=refs,
+            reply=reply,
+            preferenceStatus="pending" if proposal.pending else "declined",
         )
 
     async def _extract(self, message: str, context: RunContext) -> str | list[ExtractedFact] | None:

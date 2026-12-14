@@ -1,0 +1,274 @@
+{
+  "date": "2026-12-14",
+  "chatAlias": "chat-default",
+  "embeddingAlias": "memory-embedding",
+  "extraction": [
+    {
+      "ms": 1991,
+      "tokens": 248,
+      "result": {
+        "facts": [
+          {
+            "text": "我是 Java 后端工程师",
+            "type": "work",
+            "confidence": 95
+          },
+          {
+            "text": "正在做企业 AI 平台",
+            "type": "project",
+            "confidence": 90
+          },
+          {
+            "text": "以后用中文回答",
+            "type": "communication",
+            "confidence": 85
+          }
+        ]
+      }
+    },
+    {
+      "ms": 723,
+      "tokens": 218,
+      "result": {
+        "facts": [
+          {
+            "text": "我叫小星",
+            "type": "personal",
+            "confidence": 95
+          },
+          {
+            "text": "我住在杭州",
+            "type": "personal",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 742,
+      "tokens": 220,
+      "result": {
+        "facts": [
+          {
+            "text": "我喜欢 Python",
+            "type": "technology",
+            "confidence": 95
+          },
+          {
+            "text": "我习惯每天慢跑",
+            "type": "habit",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 741,
+      "tokens": 206,
+      "result": {
+        "facts": [
+          {
+            "text": "我的长期目标是成为架构师",
+            "type": "goal",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 717,
+      "tokens": 206,
+      "result": {
+        "facts": [
+          {
+            "text": "我去年获得了编程比赛冠军",
+            "type": "event",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 740,
+      "tokens": 226,
+      "result": {
+        "facts": [
+          {
+            "text": "以后请用英文回复",
+            "type": "communication",
+            "confidence": 95
+          },
+          {
+            "text": "我偏好简洁的说明",
+            "type": "communication",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 798,
+      "tokens": 216,
+      "result": {
+        "facts": [
+          {
+            "text": "我不喜欢咖啡",
+            "type": "habit",
+            "confidence": 95
+          },
+          {
+            "text": "我喜欢绿茶",
+            "type": "habit",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 771,
+      "tokens": 206,
+      "result": {
+        "facts": [
+          {
+            "text": "我负责电商平台的订单模块",
+            "type": "work",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 668,
+      "tokens": 204,
+      "result": {
+        "facts": [
+          {
+            "text": "我的主力语言是 Rust",
+            "type": "technology",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 818,
+      "tokens": 204,
+      "result": {
+        "facts": [
+          {
+            "text": "我已从北京搬到上海",
+            "type": "event",
+            "confidence": 95
+          }
+        ]
+      }
+    },
+    {
+      "ms": 648,
+      "tokens": 189,
+      "result": {
+        "facts": []
+      }
+    },
+    {
+      "ms": 603,
+      "tokens": 188,
+      "result": {
+        "facts": []
+      }
+    },
+    {
+      "ms": 810,
+      "tokens": 188,
+      "result": {
+        "facts": []
+      }
+    },
+    {
+      "ms": 707,
+      "tokens": 189,
+      "result": {
+        "facts": []
+      }
+    },
+    {
+      "ms": 683,
+      "tokens": 188,
+      "result": {
+        "facts": []
+      }
+    }
+  ],
+  "embeddingBatches": [
+    {
+      "ms": 3895,
+      "tokens": 96
+    },
+    {
+      "ms": 1839,
+      "tokens": 97
+    },
+    {
+      "ms": 2821,
+      "tokens": 71
+    },
+    {
+      "ms": 1348,
+      "tokens": 70
+    },
+    {
+      "ms": 1057,
+      "tokens": 67
+    },
+    {
+      "ms": 839,
+      "tokens": 100
+    },
+    {
+      "ms": 826,
+      "tokens": 68
+    },
+    {
+      "ms": 817,
+      "tokens": 87
+    },
+    {
+      "ms": 1064,
+      "tokens": 45
+    },
+    {
+      "ms": 1035,
+      "tokens": 41
+    },
+    {
+      "ms": 1556,
+      "tokens": 43
+    },
+    {
+      "ms": 769,
+      "tokens": 13
+    }
+  ],
+  "pairCosine": [
+    0.713913,
+    0.621586,
+    0.782895,
+    0.850252,
+    0.603185,
+    0.62071,
+    0.768771,
+    0.8313,
+    0.583949,
+    0.749317,
+    0.632775,
+    0.54317,
+    0.826275,
+    0.838971,
+    0.655519,
+    0.759295,
+    0.681812,
+    0.771712,
+    0.903229,
+    0.680022
+  ]
+}

@@ -29,6 +29,7 @@ from agentscope_platform.application.confirmation import (
     ToolConfirmationUnavailableError,
 )
 from agentscope_platform.application.dag import AgentDagApplicationService
+from agentscope_platform.application.memory_relations import Search, relation
 from agentscope_platform.application.planning import AgentDagPlanningService
 from agentscope_platform.application.ports import DependencyReadiness, ProgressSink
 from agentscope_platform.application.privacy import redact_pii
@@ -321,6 +322,49 @@ async def sync_memory_index(
     except MemoryUnavailable as exc:
         raise HTTPException(503, "memory index unavailable") from exc
     return Response(status_code=204 if complete else 202)
+
+
+@router.post("/agent/memory/search", tags=["agent"])
+async def memory_search(
+    payload: Search, context: RunContextDependency, request: Request
+) -> list[dict[str, Any]]:
+    """用户发起近邻检索, 仅返回复核过的记录号、版本、相似度与建议。"""
+    service = _memory_service(request, context)
+    profiles = service.profiles
+    ranker = request.app.state.memory_search
+    if not profiles or not ranker:
+        raise HTTPException(503, "memory search disabled")
+    try:
+        profile = await profiles.recall(context)
+        if (profile.tenant_id, profile.user_id) != (
+            context.identity.tenant_id,
+            context.identity.user_id,
+        ):
+            raise MemoryUnavailable
+        if not profile.enabled or not profile.facts:
+            return []
+        if not profile.record_ids or not profile.versions:
+            raise MemoryUnavailable
+        scores = await ranker.nearest(payload.query, profile.facts, context, profile.record_ids)
+        if profile != await profiles.recall(context):
+            raise HTTPException(409, "memory changed")
+        matches = [
+            {
+                "recordId": record,
+                "version": version,
+                "score": round(score, 4),
+                "relation": relation(payload.query, fact, score),
+            }
+            for record, version, fact, score in zip(
+                profile.record_ids, profile.versions, profile.facts, scores, strict=True
+            )
+        ]
+        return sorted(
+            matches,
+            key=lambda row: -float(row["score"]),
+        )[:10]
+    except MemoryUnavailable as exc:
+        raise HTTPException(503, "memory search unavailable") from exc
 
 
 @router.post("/agent/chat", tags=["agent"])

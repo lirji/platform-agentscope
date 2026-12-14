@@ -1,4 +1,5 @@
 from agentscope_platform.application.ports import AgentRunner
+from agentscope_platform.application.scoped_memory import Source, attach
 from agentscope_platform.domain.agent import (
     AgentExecution,
     AgentRunReply,
@@ -12,10 +13,12 @@ class AgentExecutionFailedError(RuntimeError):
 
 
 class AgentApplicationService:
-    def __init__(self, runner: AgentRunner) -> None:
+    def __init__(self, runner: AgentRunner, memory: Source | None = None) -> None:
+        self.memory = memory
         self._runner = runner
 
     async def run(self, request: AgentRunRequest, context: RunContext) -> AgentRunReply:
+        context = await attach(self.memory, context, "assistant")
         execution = await self._runner.run(request.goal.strip(), context)
         return to_agent_reply(request.goal.strip(), execution, context)
 

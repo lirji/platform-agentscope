@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     memory_chat_enabled: bool = False
     memory_profile_url: str = ""
     memory_auto_extract_enabled: bool = False
+    memory_scopes_enabled: bool = False
     memory_multi_extract_enabled: bool = False
     memory_index_write: bool = False
     memory_index_read: bool = False
@@ -386,6 +387,10 @@ class Settings(BaseSettings):
             self.memory_auto_extract_enabled or self.memory_qdrant_url
         ) and not self.memory_profile_url:
             raise ValueError("memory extensions require a profile service")
+        if self.memory_scopes_enabled and not (
+            self.memory_profile_url and self.internal_jwt_secret.get_secret_value()
+        ):
+            raise ValueError("scoped memory requires profile URL and internal JWT secret")
         if (self.memory_index_write or self.memory_index_read) and not (
             self.memory_chat_enabled and self.memory_profile_url and self.memory_qdrant_url
         ):

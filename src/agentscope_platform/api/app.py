@@ -220,8 +220,14 @@ def create_app(
         max_inflight=app_settings.agent_dag_max_inflight_workers,
         max_tenant_inflight=app_settings.agent_dag_tenant_max_inflight_workers,
     )
+    scoped_source = (
+        platform_client
+        if app_settings.memory_scopes_enabled and app_settings.memory_profile_url
+        else None
+    )
     dag_service = AgentDagApplicationService(
         app_runner,
+        memory=scoped_source,
         diagnostics_enabled=app_settings.agent_dag_diagnostics_enabled,
         diagnostic_observer=DagDiagnosticsObserver(),
         max_tasks=app_settings.agent_dag_max_tasks,
@@ -280,6 +286,7 @@ def create_app(
             platform_client if app_settings.memory_profile_url else None,
             app_settings.agent_timeout_seconds,
             ranker=ranker,
+            scopes=scoped_source,
             auto_extract=app_settings.memory_auto_extract_enabled,
             multi_extract=app_settings.memory_multi_extract_enabled,
         )
@@ -287,7 +294,7 @@ def create_app(
         else None,
         settings=app_settings,
         jwt_verifier=InternalJwtVerifier(app_settings),
-        agent_service=AgentApplicationService(app_runner),
+        agent_service=AgentApplicationService(app_runner, scoped_source),
         dag_service=dag_service,
         planning_service=AgentDagPlanningService(app_planner, dag_service),
         process_planning_service=AgentDagPlanningService(
@@ -375,6 +382,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.container = container
+    app.state.memory_search = ranker if app_settings.memory_index_read else None
     app.state.memory_index = ranker if app_settings.memory_index_write else None
     configure_tracing(app, app_settings)
 

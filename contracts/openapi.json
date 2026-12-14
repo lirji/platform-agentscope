@@ -798,6 +798,13 @@
       },
       "ChatReply": {
         "properties": {
+          "memoryReferences": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Memoryreferences",
+            "type": "array"
+          },
           "preferenceStatus": {
             "enum": [
               "none",
@@ -997,6 +1004,22 @@
           }
         },
         "title": "ReflexionRequest",
+        "type": "object"
+      },
+      "Search": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "Search",
         "type": "object"
       },
       "ToolConfirmationReply": {
@@ -1772,6 +1795,53 @@
         "summary": "Run Agent Dag Async",
         "tags": [
           "agent-dag"
+        ]
+      }
+    },
+    "/agent/memory/search": {
+      "post": {
+        "description": "用户发起近邻检索, 仅返回复核过的记录号、版本、相似度与建议。",
+        "operationId": "memory_search_agent_memory_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Memory Search Agent Memory Search Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Search",
+        "tags": [
+          "agent"
         ]
       }
     },

@@ -14,6 +14,7 @@ from agentscope_platform.application.dag_diagnostics import (
     DagDiagnosticObserver,
     current_diagnostics,
     current_operation,
+    current_task_id,
     diagnostic_operation,
     diagnostic_scope,
     diagnostic_worker_slot,
@@ -28,6 +29,7 @@ from agentscope_platform.application.ports import (
     TextGenerator,
 )
 from agentscope_platform.application.quality import CritiqueWeights, aggregate_critique
+from agentscope_platform.application.scoped_memory import Source, attach
 from agentscope_platform.application.service import to_agent_reply
 from agentscope_platform.domain.agent import AgentExecution, AgentRunReply, RunContext
 from agentscope_platform.domain.dag import (
@@ -94,6 +96,7 @@ class AgentDagApplicationService:
         self,
         runner: AgentRunner,
         *,
+        memory: Source | None = None,
         max_tasks: int = 6,
         max_parallel_workers: int = 8,
         reviewer: DagQualityReviewer | None = None,
@@ -109,6 +112,7 @@ class AgentDagApplicationService:
     ) -> None:
         self._diagnostics_enabled = diagnostics_enabled
         self._diagnostic_observer = diagnostic_observer
+        self.memory = memory
         self._runner = runner
         self._max_tasks = max(1, max_tasks)
         self._worker_slots = asyncio.Semaphore(max(1, max_parallel_workers))
@@ -181,7 +185,9 @@ class AgentDagApplicationService:
         # 缓存只归属于本次调用, 身份/权限/模型版本在此期间固定。
         reuse = (
             DagResultReuse(self._reuse_ttl_seconds)
-            if self._optimized and self._allowed_tools.issubset(READONLY_DAG_TOOLS)
+            if (self.memory is None or (context.chat_memory is None and not current_task_id()))
+            and self._optimized
+            and self._allowed_tools.issubset(READONLY_DAG_TOOLS)
             else None
         )
         execution = await self._execute(goal, tasks, context, progress, 1, reuse)
@@ -373,13 +379,23 @@ class AgentDagApplicationService:
         self, goal: str, results: list[AgentDagTaskResult], context: RunContext
     ) -> AgentRunReply:
         """汇总作为独立检查点操作, 节点版本变化时必须重新生成。"""
+        original = context
+        context = await attach(self.memory, context, "synthesis")
         synthesis_goal = self._synthesis_goal(goal, results)
         if self._optimized:
             assert self._synthesizer is not None
             synthesis_goal = self._evidence(goal, results)
             answer = await self._synthesizer.generate(
                 SYNTHESIS_PROMPT,
-                synthesis_goal,
+                synthesis_goal
+                if context is original
+                else json.dumps(
+                    {
+                        "evidence": synthesis_goal,
+                        "untrustedRoleFacts": json.loads(context.chat_memory or "{}")["roleFacts"],
+                    },
+                    ensure_ascii=False,
+                ),
                 replace(context, allowed_tools=frozenset()),
             )
             synthesis_execution = AgentExecution(
@@ -729,7 +745,9 @@ class AgentDagApplicationService:
                     },
                 )
                 with operation.executing() if operation is not None else nullcontext():
-                    execution = await self._runner.run(worker_goal, context)
+                    execution = await self._runner.run(
+                        worker_goal, await attach(self.memory, context, "worker")
+                    )
                 budget = current_dag_budget()
                 if budget is not None:
                     budget.ensure_available()
@@ -753,7 +771,9 @@ class AgentDagApplicationService:
 
             async with diagnostic_worker_slot(legacy_slot()):
                 with operation.executing() if operation is not None else nullcontext():
-                    execution = await self._runner.run(worker_goal, context)
+                    execution = await self._runner.run(
+                        worker_goal, await attach(self.memory, context, "worker")
+                    )
         return AgentDagTaskResult(
             taskId=task.id,
             description=task.description,

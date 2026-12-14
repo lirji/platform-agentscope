@@ -1,5 +1,11 @@
 # Codex Progress
 
+## 2026-12-14 长期记忆 V2 M4–M7
+
+已接入向量近邻建议、角色和中心任务签名、异步恢复绑定、会话隔离与实际召回编号。部署需先升级 Java conversation V6，默认关闭 MEMORY_SCOPES_ENABLED 和持久索引读写。API 与 worker 需一致配置。授权写入后不得回退到不检查作用域的旧 Java。部署、回退和实测记录见平台仓库 docs/design/memory-knowledge-operations/MEMORY_V2_IMPLEMENTATION.md。
+
+隔离 Redis、Qdrant 下 ruff、mypy、契约快照、752 项全量用例和 8 项 shadow 通过，追加冻结响应后 25 项生命周期测试通过。eval/baseline/memory-lifecycle*.json 保存合成样本及可复核结果。实际模型 27 次请求，3894 tokens，未涉及真实用户数据。混合召回 22/22，原文提取 16/16，关系判断 20/20。未发布到生产，未变更既有本机整栈。
+
 ## 2026-12-14 长期记忆 V2 M3
 
 多条原文抽取和内部批次协议已接通，保留手动偏好优先及单条回退。静态检查、契约快照、726 项测试和 8 个 shadow 样本通过。Chrome 通过签名测试桥连接 Java 控制器和隔离 MySQL，Redis 会话下三条候选只确认两条，另一会话仅召回这两条。使用模型替身，未测真实模型提取准确率。下一项 M4 去重与冲突建议，主记录见 Java 仓库 CODEX_PROGRESS.md。

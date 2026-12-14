@@ -468,5 +468,8 @@ def runtime_config_digest(settings: Settings) -> str:
         # 新增观测开关不改变执行语义, 也不能使升级前排队任务的摘要失配。
         and key not in {"agent_dag_diagnostics_enabled", "agent_dag_cost_rates_configured"}
     }
+    # 只在开放作用域时改变摘要, 避免旧任务恢复时意外获得新权限。
+    if settings.memory_scopes_enabled:
+        governed["memory_scopes_enabled"] = True
     data = json.dumps(governed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
