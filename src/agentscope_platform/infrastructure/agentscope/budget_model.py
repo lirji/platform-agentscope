@@ -227,7 +227,7 @@ class BudgetedOpenAIChatModel(ClosingOpenAIChatModel):
 
     budget_settings: Settings
 
-    async def __call__(
+    async def _invoke(
         self,
         messages: list[Msg],
         tools: list[dict[str, Any]] | None = None,

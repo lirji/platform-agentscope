@@ -34,7 +34,18 @@ def build_openai_chat_model(
     client_options: dict[str, float | int] = {}
     if timeout_seconds is not None:
         client_options["timeout"] = timeout_seconds
-    if settings.token_budget_enabled or settings.agent_dag_optimization_enabled:
+    if settings.gateway_circuit_threshold:
+        if max_retries:
+            raise ValueError("gateway circuit requires fail-once model calls")
+        client_options["timeout"] = min(
+            timeout_seconds or settings.agent_timeout_seconds,
+            settings.gateway_circuit_timeout_seconds,
+        )
+    if (
+        settings.token_budget_enabled
+        or settings.agent_dag_optimization_enabled
+        or settings.gateway_circuit_threshold
+    ):
         # AgentScope 和 OpenAI 客户端各有重试机制。一次预留只允许一次供应商请求。
         client_options["max_retries"] = 0
     model = model_type(
@@ -49,6 +60,8 @@ def build_openai_chat_model(
         max_retries=max_retries,
         client_kwargs=client_options or None,
     )
+    if settings.gateway_circuit_threshold:
+        model.circuit = settings.model_circuit
     if isinstance(model, BudgetedOpenAIChatModel):
         model.budget_settings = settings
     if settings.agent_dag_cost_rates_configured:

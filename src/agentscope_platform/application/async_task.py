@@ -451,6 +451,15 @@ class AsyncTaskManager:
 def runtime_config_digest(settings: Settings) -> str:
     """固定影响工具/规划/模型行为的配置, 不将凭据或API/worker角色加入持久化输入."""
     snapshot = settings.model_dump(mode="json")
+    # 默认关闭时保持升级前已入队任务的配置摘要。
+    if not settings.gateway_circuit_threshold:
+        for field in (
+            "gateway_circuit_threshold",
+            "gateway_circuit_timeout_seconds",
+            "gateway_circuit_recovery_seconds",
+            "gateway_standby_model",
+        ):
+            snapshot.pop(field)
     governed = {
         key: value
         for key, value in snapshot.items()

@@ -2,15 +2,24 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextvars import ContextVar
+from copy import copy
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, cast
 
+import httpx
+import openai
 from agentscope.message import Msg
-from agentscope.model import ChatResponse, OpenAIChatModel
+from agentscope.model import ChatResponse, FinishedReason, OpenAIChatModel
+from opentelemetry import metrics
 
+from agentscope_platform.core.model_circuit import ModelCircuit
 from agentscope_platform.infrastructure.agentscope.dag_budget_model import dag_budgeted_call
 from agentscope_platform.infrastructure.agentscope.diagnostic_model import observed_model_call
+
+_events = metrics.get_meter("agentscope_platform.model").create_counter(
+    "agent_model_circuit_events"
+)
 
 _closers: ContextVar[list[Callable[[], Awaitable[None]]] | None] = ContextVar(
     "openai_stream_closers", default=None
@@ -20,6 +29,7 @@ _closers: ContextVar[list[Callable[[], Awaitable[None]]] | None] = ContextVar(
 class ClosingOpenAIChatModel(OpenAIChatModel):
     """逐调用保存资源, 同一模型并发时不共享连接/关闭回调."""
 
+    circuit: ModelCircuit | None = None
     diagnostic_input_rate: Decimal | None = None
     diagnostic_output_rate: Decimal | None = None
 
@@ -35,6 +45,61 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
         return inner
 
     async def __call__(
+        self,
+        messages: list[Msg],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
+        **kwargs: Any,
+    ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
+        circuit = self.circuit
+        if circuit is None:
+            return await self._invoke(messages, tools, tool_choice, **kwargs)
+        if "extra_body" in kwargs:
+            raise ValueError("gateway routing cannot be overridden")
+        route = circuit.select()
+        if route is None:
+            _events.add(1, {"route": "none", "decision": "rejected"})
+            raise RuntimeError("model gateway unavailable")
+
+        def finish(healthy: bool | None) -> None:
+            decision = circuit.finish(route, healthy)
+            _events.add(
+                1, {"route": "standby" if route.standby else "primary", "decision": decision}
+            )
+
+        # 在预算预留前确定路由。仅修改本次调用的副本, 避免并发流互相改写别名。
+        target = self
+        if route.standby:
+            target = copy(self)
+            target.model = route.model
+            target.diagnostic_input_rate = target.diagnostic_output_rate = None
+        transient = (openai.APIConnectionError, openai.InternalServerError, httpx.TransportError)
+        try:
+            result = await target._invoke(messages, tools, tool_choice, **kwargs)
+        except BaseException as exc:
+            finish(False if isinstance(exc, transient) else None)
+            raise
+        if isinstance(result, ChatResponse):
+            finish(True if result.get("finished_reason") == FinishedReason.COMPLETED else None)
+            return result
+
+        async def routed_stream() -> AsyncGenerator[ChatResponse, None]:
+            healthy: bool | None = None
+            try:
+                async for chunk in result:
+                    if chunk.is_last and chunk.get("finished_reason") == FinishedReason.COMPLETED:
+                        healthy = True
+                    yield chunk
+            except transient:
+                healthy = False
+                raise
+            finally:
+                finish(healthy)
+                await result.aclose()
+
+        return routed_stream()
+
+    async def _invoke(
         self,
         messages: list[Msg],
         tools: list[dict[str, Any]] | None = None,

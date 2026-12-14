@@ -1,4 +1,4 @@
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +12,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agentscope_platform.core.model_circuit import ModelCircuit
 from agentscope_platform.domain.mcp import McpToolBinding
 from agentscope_platform.domain.sibling import (
     ChainStepDefinition,
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     gateway_base_url: str = "http://localhost:4000/v1"
     gateway_api_key: SecretStr = SecretStr("")
     gateway_model: str = "chat-default"
+    gateway_circuit_threshold: int = Field(default=0, ge=0, le=100)
+    gateway_circuit_timeout_seconds: float = Field(default=20, gt=0, le=3600)
+    gateway_circuit_recovery_seconds: float = Field(default=30, ge=1, le=3600)
+    gateway_standby_model: str = Field(default="", pattern=r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})?$")
     gateway_temperature: float = Field(default=0.2, ge=0, le=2)
     token_budget_enabled: bool = False
     token_budget_base_url: str = "http://conversation-service:8081"
@@ -314,6 +319,14 @@ class Settings(BaseSettings):
                 self.async_task_dag_recovery_enabled = True
             if "agent_dag_optimization_enabled" not in self.model_fields_set:
                 self.agent_dag_optimization_enabled = True
+        if self.gateway_standby_model and (
+            not self.gateway_circuit_threshold or self.gateway_standby_model == self.gateway_model
+        ):
+            raise ValueError("standby requires a distinct gateway alias and an active circuit")
+        if self.gateway_circuit_threshold and (
+            self.agent_model_max_retries or self.agent_planner_max_retries
+        ):
+            raise ValueError("gateway circuit requires fail-once model calls")
         capacity_url = self.agent_dag_capacity_redis_url.get_secret_value()
         if capacity_url and (
             not self.agent_dag_optimization_enabled
@@ -577,6 +590,16 @@ class Settings(BaseSettings):
         if len(values) != len(set(values)):
             raise ValueError("AGENT_BROWSER_ALLOWED_HOSTS_JSON contains duplicate hosts")
         return values
+
+    @cached_property
+    def model_circuit(self) -> ModelCircuit:
+        """同一运行配置构建的短生命周期模型共用熔断状态。"""
+        return ModelCircuit(
+            self.gateway_model,
+            self.gateway_standby_model,
+            self.gateway_circuit_threshold,
+            self.gateway_circuit_recovery_seconds,
+        )
 
     @model_validator(mode="after")
     def validate_shared_budget(self) -> "Settings":

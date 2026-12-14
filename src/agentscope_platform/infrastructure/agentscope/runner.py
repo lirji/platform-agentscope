@@ -97,6 +97,16 @@ class AgentScopeRunner(AgentRunner):
             model=settings.gateway_model,
             model_parameters={
                 "gatewayEndpoint": settings.gateway_base_url,
+                **(
+                    {
+                        "standby": settings.gateway_standby_model,
+                        "threshold": settings.gateway_circuit_threshold,
+                        "timeoutSeconds": settings.gateway_circuit_timeout_seconds,
+                        "recoverySeconds": settings.gateway_circuit_recovery_seconds,
+                    }
+                    if settings.gateway_circuit_threshold
+                    else {}
+                ),
                 "temperature": settings.gateway_temperature,
                 "maxOutputTokens": min(
                     settings.agent_model_max_output_tokens,

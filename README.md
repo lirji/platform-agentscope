@@ -149,6 +149,34 @@ AgentScope state。版本化能力发现使用 `GET /agent/capabilities/registry
 响应保持不变。契约、安全恢复与回滚见
 [Agent 会话检查点与能力注册](docs/agent-sessions-and-capabilities.md)。
 
+### 模型网关熔断与降级
+
+默认关闭。LiteLLM 管理供应商路由及单次请求内的故障切换。可在同一网关配置备用别名，
+让 AgentScope 在主别名连续失败后把**新调用**交给备用别名。普通 Agent、DAG 模型角色
+和独立会话候选都走统一模型工厂。每个进程独立维护健康状态，重启后从主别名开始。
+同一进程的租户共用网关健康状态，身份、模型输入和预算仍按调用隔离。
+
+| 配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| `GATEWAY_CIRCUIT_THRESHOLD` | 0 | 0 关闭，正数为连续故障次数，可先在测试环境设为 3 |
+| `GATEWAY_CIRCUIT_TIMEOUT_SECONDS` | 20 | 启用时的 SDK 网络超时上限，同时受原有调用时限约束 |
+| `GATEWAY_CIRCUIT_RECOVERY_SECONDS` | 30 | 熔断后等待下次探测的秒数 |
+| `GATEWAY_STANDBY_MODEL` | 空 | 同一 LiteLLM 的独立别名，留空时仅熔断 |
+
+1. 切换前确认备用别名已在网关授权，支持相同的工具、流式协议、上下文窗口及数据处理要求。
+   将模型和规划器重试次数设为 0。启用后 SDK 自动重试关闭。网关本身不可达时，两个别名都可能失败。
+2. 网关 5xx、连接及传输超时计入故障。4xx（含 429）、预算拒绝和取消均不触发跨租户熔断。
+   已发送的模型请求、工具和部分流不会重放。当前调用沿用原有失败契约。所有别名不可用时，
+   在预留预算前快速失败。冷却后仅一个新调用探测主别名，成功后恢复，失败再次冷却。
+3. 观察 `agent_model_circuit_events` 的 route 和 decision。出现 opened 时检查 LiteLLM 及上游，
+   持续 rejected 时检查两条路由和网络，recovered 表示探测成功。备用调用在调用级费用中标记
+   unpriced，运行级旧指标仍按主配置估算，实际费用以网关记录为准。
+4. API 和 worker 使用一致配置。启用或修改熔断策略会改变任务配置摘要和会话执行版本，
+   切换前先排空旧任务。回退时清空备用别名、将阈值设为 0 并重启相关进程。默认关闭时保留原摘要。
+
+本地运行 `uv run pytest tests/test_model_failover.py` 可离线复验主备切换、并发探测、
+租户预算和 SSE 失败终态。测试使用模拟 HTTP 传输，不访问真实网关。
+
 ## Docker 启动
 
 ```bash
