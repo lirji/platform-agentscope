@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "description": "短时签名只授权默认会话的单笔发起。身份来自内部认证上下文。",
+  "properties": {
+    "dedupeId": {
+      "pattern": "^agent-refund-[0-9a-f]{64}$",
+      "title": "Dedupeid",
+      "type": "string"
+    },
+    "expiresAt": {
+      "title": "Expiresat",
+      "type": "integer"
+    },
+    "message": {
+      "maxLength": 20000,
+      "minLength": 1,
+      "title": "Message",
+      "type": "string"
+    },
+    "proof": {
+      "pattern": "^v1=[0-9a-f]{64}$",
+      "title": "Proof",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message",
+    "dedupeId",
+    "expiresAt",
+    "proof"
+  ],
+  "title": "RefundDispatchRequest",
+  "type": "object"
+}

@@ -352,3 +352,117 @@ async def test_java_key_conflict_never_falls_back_to_legacy_write() -> None:
     assert result.metadata["businessOutcome"] == "REJECTED"
     assert "409" in text(result) and "private details" not in text(result)
     assert calls == ["/workflow/refund/start"]
+
+
+async def test_confirmed_dispatch_lost_response_only_reads_receipt() -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    from tool_confirmation_support import PassingConfirmationConsumer, confirmation_grant
+
+    settings = Settings(
+        _env_file=None,
+        agent_refund_start_enabled=True,
+        agent_confirmation_secret=SecretStr(CONFIRMATION_SECRET),
+        agent_refund_dispatch_enabled=True,
+        refund_dispatch_secret=SecretStr("test-only-dispatch-secret-at-least-32-bytes"),
+    )
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path.endswith("/dispatch"):
+            raise httpx.ReadTimeout("response lost after commit", request=request)
+        return httpx.Response(
+            200, json={"instanceId": "wf-1", "status": "WAITING_APPROVAL", "deduplicated": True}
+        )
+
+    consumer = PassingConfirmationConsumer()
+    tools = GovernedToolset(
+        settings,
+        PlatformClient(settings, httpx.MockTransport(handler)),
+        confirmation_consumer=consumer,
+    )
+    baseline = json.loads(
+        (Path(__file__).parents[1] / "eval/baseline/refund-java-v1.json").read_text()
+    )
+    assert baseline["executionMode"] == "stub_only"
+    key = baseline["idempotencyKey"]
+    grant = confirmation_grant("refund_start", {"message": "订单 101 退款"}, idempotency_key=key)
+    expires = datetime.now(UTC) + timedelta(seconds=55)
+    ctx = replace(
+        context(idempotency_key=key), confirmation_grants=(grant,), token_expires_at=expires
+    )
+    token = bind_run_context(ctx)
+    try:
+        result = await tools.tools()[0].call(message="订单 101 退款")
+    finally:
+        reset_run_context(token)
+    assert result.metadata["businessOutcome"] == "WAITING_APPROVAL"
+    assert consumer.consumed == [grant]
+    assert [r.url.path for r in calls] == ["/workflow/refund/dispatch", "/workflow/refund/receipt"]
+    body = json.loads(calls[0].content)
+    assert set(body) == {"dedupeId", "message", "proof", "expiresAt"}
+    assert body["expiresAt"] == int(expires.timestamp())
+    assert json.loads(calls[1].content) == baseline["workflowRequest"]
+    assert body["dedupeId"] == baseline["workflowRequest"]["dedupeId"]
+    assert body["proof"].startswith("v1=")
+    assert key.encode() not in calls[0].content and body["proof"] not in text(result)
+
+
+def test_dispatch_requires_dedicated_key_and_refund_feature() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="dispatch"):
+        Settings(_env_file=None, agent_refund_dispatch_enabled=True)
+    with pytest.raises(ValidationError, match="dispatch"):
+        Settings(
+            _env_file=None,
+            agent_refund_start_enabled=True,
+            agent_refund_dispatch_enabled=True,
+            agent_confirmation_secret=SecretStr(CONFIRMATION_SECRET),
+            refund_dispatch_secret=SecretStr(CONFIRMATION_SECRET),
+        )
+
+
+async def test_dispatch_fails_closed_on_expired_identity_or_missing_grant() -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from tool_confirmation_support import confirmation_grant
+
+    key = "refund-v1:order-101-42"
+    settings = Settings(
+        _env_file=None,
+        agent_refund_start_enabled=True,
+        agent_confirmation_secret=SecretStr(CONFIRMATION_SECRET),
+        agent_refund_dispatch_enabled=True,
+        refund_dispatch_secret=SecretStr("test-only-dispatch-secret-at-least-32-bytes"),
+    )
+    grant = confirmation_grant("refund_start", {"message": "退款"}, idempotency_key=key)
+
+    def unexpected(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(request.url.path)
+
+    tools = GovernedToolset(settings, PlatformClient(settings, httpx.MockTransport(unexpected)))
+    for ctx in (
+        replace(
+            context(idempotency_key=key),
+            confirmation_grants=(grant,),
+            token_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        ),
+        replace(
+            context(tenant="other", idempotency_key=key),
+            confirmation_grants=(grant,),
+            token_expires_at=datetime.now(UTC) + timedelta(seconds=60),
+        ),
+        context(idempotency_key=key),
+    ):
+        token = bind_run_context(ctx)
+        try:
+            result = await tools.refund_start("退款")
+        finally:
+            reset_run_context(token)
+        assert result.metadata["businessOutcome"] == "REJECTED"

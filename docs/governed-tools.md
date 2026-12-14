@@ -79,6 +79,14 @@ token 与 trace header 传播。
 
 上线前确认历史业务未使用该前缀，并等所有承接该流量的副本都支持新协议再启用。历史业务不要补前缀。若旧系统已使用该前缀，先隔离历史请求并核对账本。回滚时先停止新键发起，将在途新键保留在支持该协议的版本上查回执，核对完再回滚。不要把新键交给旧 AgentScope 写入。离线对照样例见 [Java 退款请求](../eval/baseline/refund-java-v1.json)。
 
+## 已确认退款的持久调度
+
+默认关闭。Java workflow-service 完成 V5 迁移后，在双方配置至少 32 字节的独立 `REFUND_DISPATCH_SECRET`。先设 Java `WORKFLOW_REFUND_DISPATCH_ENABLED=true`，再设本服务 `AGENT_REFUND_DISPATCH_ENABLED=true`。仍需开启 `AGENT_REFUND_START_ENABLED` 和原有一次性确认，生产继续使用共享的确认消费存储。仅 `refund-v1:` 键改走持久入口。旧业务保留原路径。
+
+写请求只发一次。Java 已提交意图后，即使 AgentScope 退出，Java 调度器也能在有效期内接管。审批实例、完成标记与幂等账本同事务提交。接管校验原始主体、部门、短期授权和诉求，不实时回查外部 IAM。超时或 5xx 只查一次回执，禁止回落到另一写入口。未确认时保留原键和原文，使用 `refund_receipt` 核对，必要时检查 Java 调度表。提交意图前中断、授权过期或三次执行失败需要人工核对。没有开放对 MCP、支付或整个 DAG 的自动写重放。
+
+回滚或轮换密钥前，先暂停新发起并核对 Java 的 PENDING 和 REVIEW 记录。排空在途请求后先关闭 AgentScope 调度开关，再停 Java 调度。保留原键和账本，禁止混用不支持新协议的旧副本。
+
 ## 状态语义
 
 - `COMPLETED`：Java 工作流判定低风险并自动受理。

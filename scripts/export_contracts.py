@@ -64,7 +64,7 @@ from agentscope_platform.domain.sibling import (
     VoteRequest,
 )
 from agentscope_platform.domain.tool import ToolMetadata
-from agentscope_platform.domain.workflow import RefundReceiptRequest
+from agentscope_platform.domain.workflow import RefundDispatchRequest, RefundReceiptRequest
 from agentscope_platform.evaluation.models import (
     EvaluationDataset,
     GovernedToolCase,
@@ -90,6 +90,7 @@ def artifacts() -> dict[Path, dict[str, Any]]:
         "budget-reservation-reply": BudgetReservationReply,
         "budget-settlement-request": BudgetSettlementRequest,
         "refund-receipt-request": RefundReceiptRequest,
+        "refund-dispatch-request": RefundDispatchRequest,
         "dag-checkpoint": DagCheckpoint,
         "dag-checkpoint-request": DagCheckpointRequest,
         "readonly-task-claim-request": ReadOnlyTaskClaimRequest,

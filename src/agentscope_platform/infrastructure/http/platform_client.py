@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -7,7 +10,7 @@ from pydantic import BaseModel
 from agentscope_platform.core.config import Settings
 from agentscope_platform.core.deadline import outbound_deadline_epoch_ms
 from agentscope_platform.domain.agent import RunContext
-from agentscope_platform.domain.workflow import RefundReceiptRequest
+from agentscope_platform.domain.workflow import RefundDispatchRequest, RefundReceiptRequest
 from agentscope_platform.infrastructure.http.models import (
     AnalyticsSqlPlanReply,
     AnalyticsSqlReply,
@@ -190,6 +193,56 @@ class PlatformClient:
             if exc.status_code == 404:
                 return None
             raise
+
+    async def dispatch_refund(
+        self, *, message: str, dedupe_id: str, context: RunContext
+    ) -> WorkflowStartReply:
+        """已消费确认后委托给工作流执行器。只签原始身份和规范化诉求, 不转发确认令牌。"""
+        grant = context.confirmation_for("refund_start", {"message": message})
+        identity = context.identity
+        if (
+            not self._settings.agent_refund_dispatch_enabled
+            or grant is None
+            or context.token_expires_at is None
+            or not context.internal_token
+            or "agent" not in identity.scopes
+        ):
+            raise PlatformServiceError("workflow-service", 403, "refund dispatch not authorized")
+        now = int(time.time())
+        expiry = min(
+            int(grant.expires_at.timestamp()), int(context.token_expires_at.timestamp()), now + 300
+        )
+        if expiry <= now:
+            raise PlatformServiceError(
+                "workflow-service", 403, "refund dispatch authorization expired"
+            )
+        # 与 WorkflowService.sha256 的 UTF-8 四字节长度前缀相同。签名绑定部门和完整键。
+        digest = hashlib.sha256()
+        for value in (
+            identity.tenant_id,
+            identity.user_id,
+            identity.department or "",
+            message.strip(),
+        ):
+            data = value.encode()
+            digest.update(len(data).to_bytes(4, "big"))
+            digest.update(data)
+        envelope = f"{expiry}\n{dedupe_id}\nrefund.dispatch.v1\n{digest.hexdigest()}"
+        proof = hmac.digest(
+            self._settings.refund_dispatch_secret.get_secret_value().encode(),
+            envelope.encode(),
+            "sha256",
+        ).hex()
+        request = RefundDispatchRequest(
+            message=message.strip(), dedupeId=dedupe_id, expiresAt=expiry, proof="v1=" + proof
+        )
+        return await self._post(
+            "workflow-service",
+            f"{self._settings.workflow_base_url.rstrip('/')}/workflow/refund/dispatch",
+            request.model_dump(by_alias=True),
+            context,
+            WorkflowStartReply,
+        )
 
     async def start_refund(
         self,

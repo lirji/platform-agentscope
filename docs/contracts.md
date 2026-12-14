@@ -164,6 +164,8 @@ Critic 失败沿用质量评审脱敏 502。流式 Reflexion 不创建持久任�
 
 AgentScope 的 AgentStep 新增可选字段 `businessOutcome`。旧步骤无需补值。调用方应将步骤级结果与会话停止原因分别处理，详见[工具业务结果](governed-tools.md#工具业务结果)。
 
+受控发起可选使用 `POST /workflow/refund/dispatch`，见[内部请求契约](../contracts/boundaries/refund-dispatch-request.schema.json)和[调度说明](governed-tools.md#已确认退款的持久调度)。`expiresAt` 取内部 JWT、授权 grant、当前时间加 300 秒中最早的 Unix 秒数。按顺序对租户、用户、部门（空值用空串）、去除首尾空白后的诉求做 UTF-8 编码，每项前置四字节大端长度，合并后取 SHA-256 小写十六进制。将有效期、摘要业务键、固定事件名 `refund.dispatch.v1`、上述摘要用换行符连接，对 UTF-8 字节计算 HMAC-SHA256，`proof` 为 `v1=` 加小写十六进制签名。禁止将证明交给模型或写入日志。
+
 ## 10.1 MCP 工具绑定
 
 `contracts/boundaries/mcp-tool-binding.schema.json` 定义运维配置中的远端 server/tool 到本地

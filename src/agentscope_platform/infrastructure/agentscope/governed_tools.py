@@ -506,12 +506,20 @@ class GovernedToolset:
             return tool_result("发起失败：缺少幂等键。", ToolOutcome.REJECTED)
         identity = RefundIdentity.from_request(context.idempotency_key, context.identity.user_id)
         try:
-            reply = await self._client.start_refund(
-                message=normalized,
-                chat_id=identity.chat_id,
-                dedupe_id=identity.dedupe_id,
-                context=context,
-            )
+            if self._settings.agent_refund_dispatch_enabled and context.idempotency_key.startswith(
+                "refund-v1:"
+            ):
+                # 仅版本化业务键可进入持久执行。新入口不可用时禁止回退到第二次写入。
+                reply = await self._client.dispatch_refund(
+                    message=message, dedupe_id=identity.dedupe_id, context=context
+                )
+            else:
+                reply = await self._client.start_refund(
+                    message=normalized,
+                    chat_id=identity.chat_id,
+                    dedupe_id=identity.dedupe_id,
+                    context=context,
+                )
         except PlatformServiceError as exc:
             record_tool_provider_failure("refund_start", "workflow_service")
             if (

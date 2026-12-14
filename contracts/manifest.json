@@ -23,6 +23,7 @@
     "boundaries/mcp-tool-binding.schema.json": "sha256:3c796ce355cbba866cb8ad8e0456cd6c505c9ada6500cc737418cc5a6c14e67c",
     "boundaries/readonly-task-claim-reply.schema.json": "sha256:32cee3ddb852c15b66e95a48c97c5efb478247aa94c5c9c6c6b020b7a1fae802",
     "boundaries/readonly-task-claim-request.schema.json": "sha256:33e2bced5cf3319cd6c2859d2bc44ff7a9355e68cb40707a27ebc4cd46424605",
+    "boundaries/refund-dispatch-request.schema.json": "sha256:e857e92bec220131a52b752c996433b71eb3a4e88b44cc000f6d7c1051b1d09f",
     "boundaries/refund-receipt-request.schema.json": "sha256:ae1db4d81aab982991d8ce6ce9aab9506fe1a00dbdfa5125ae3e1dc108a0e77a",
     "boundaries/tool-confirmation-reply.schema.json": "sha256:f166d81147fe65ca0d405a12589636d5ceaee1678ef902065260ec43167b15d7",
     "boundaries/tool-confirmation-request.schema.json": "sha256:ad56132c951ff952ff74af1377ad2dd9069c332c6375a39697dd3d281aa53856",

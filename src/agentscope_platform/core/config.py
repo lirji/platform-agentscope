@@ -143,6 +143,8 @@ class Settings(BaseSettings):
     analytics_external_planner_max_tables: int = Field(default=20, ge=1, le=100)
     workflow_base_url: str = "http://localhost:8082"
     agent_refund_start_enabled: bool = False
+    agent_refund_dispatch_enabled: bool = False
+    refund_dispatch_secret: SecretStr = SecretStr("")
     agent_confirmation_header: str = Field(
         default="X-Agent-Confirmation-Grants",
         pattern=r"^[A-Za-z][A-Za-z0-9-]{0,63}$",
@@ -418,6 +420,21 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AGENT_CODE_SANDBOX_URL must use http or https when code execution is enabled"
             )
+        if self.agent_refund_dispatch_enabled:
+            secret = self.refund_dispatch_secret.get_secret_value()
+            if (
+                not self.agent_refund_start_enabled
+                or len(secret.encode()) < 32
+                or secret
+                in {
+                    self.agent_confirmation_secret.get_secret_value(),
+                    self.internal_jwt_secret.get_secret_value(),
+                    self.agent_downstream_jwt_secret.get_secret_value(),
+                }
+            ):
+                raise ValueError(
+                    "refund dispatch requires refund_start and an independent 32-byte secret"
+                )
         write_tools_enabled = (
             self.agent_refund_start_enabled
             or self.agent_browser_enabled

@@ -1,5 +1,11 @@
 # Codex Progress
 
+## 2026-12-14 退款发起恢复
+
+- Java 端 d741776 引入 workflow V5 和默认关闭的持久调度。AgentScope 仅在明确启用后为已确认的 refund-v1: 键签发短时委托。见 docs/governed-tools.md。接管范围始于意图落库，不开放只读 Worker 的写权限。
+- Python 全量 634 项通过，覆盖率 90.52%，1 条警告。Ruff、Mypy、契约快照、依赖审计、离线影子测试及 Compose 配置通过。Java 侧 17 项 Flowable 测试通过。隔离 MySQL 验证并发接管和回环 HTTP 上真实 Python 调用，503 后只查原回执，确认重放被拒。
+- 未部署或更改生产开关。先迁移、配置双方独立共享密钥并启用 Java 接收端，再启用 AgentScope。远程 CI 以对应提交为准。
+
 ## 2026-12-14 依赖审计和工具业务结果
 
 - AgentScope 从 4ba7ec1 接续。更新锁定的运行依赖后 uv 审计在 107 个包中未报告已知漏洞。Java 仓库 81c170e 修复了带键和无键契约模拟，4 个模块的 6 项契约测试通过。

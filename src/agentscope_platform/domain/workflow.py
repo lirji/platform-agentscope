@@ -6,6 +6,16 @@ from hashlib import sha256
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class RefundDispatchRequest(BaseModel):
+    """短时签名只授权默认会话的单笔发起。身份来自内部认证上下文。"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    message: str = Field(min_length=1, max_length=20000, repr=False)
+    dedupe_id: str = Field(alias="dedupeId", pattern=r"^agent-refund-[0-9a-f]{64}$")
+    expires_at: int = Field(alias="expiresAt")
+    proof: str = Field(pattern=r"^v1=[0-9a-f]{64}$", repr=False)
+
+
 class RefundReceiptRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
     chat_id: str | None = Field(default=None, alias="chatId")
