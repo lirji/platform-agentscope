@@ -281,6 +281,7 @@ def create_app(
             app_settings.agent_timeout_seconds,
             ranker=ranker,
             auto_extract=app_settings.memory_auto_extract_enabled,
+            multi_extract=app_settings.memory_multi_extract_enabled,
         )
         if history
         else None,

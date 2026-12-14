@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     memory_chat_enabled: bool = False
     memory_profile_url: str = ""
     memory_auto_extract_enabled: bool = False
+    memory_multi_extract_enabled: bool = False
     memory_index_write: bool = False
     memory_index_read: bool = False
     memory_index_ranking: Literal["semantic", "hybrid"] = "semantic"

@@ -179,7 +179,7 @@ Compose 默认开启多轮记忆、自动提取、语义重排和优化 DAG。�
 
 以下能力均依赖多轮对话。先部署含 `068f726` 的 Java 服务。管理入口在展示控制台的聊天工具中，展开「长期用户画像」并点击「管理记忆」。可按内容、会话、待确认及固定等状态查找，偏好冲突时选择「替换旧记忆」，核对原文后确认。替换会检查两条记录的版本，模型无权批准或替换。
 
-- `MEMORY_AUTO_EXTRACT_ENABLED=true` 后，未显式传 preference 的 `POST /agent/chat` 在成功保存问答后额外调用一次确定性模型。只发送当前用户消息，跳过超长和命中常见敏感模式的输入。最多接受一个 2 到 200 字的原文连续片段，仍需本人确认。明确提交的 preference 优先。抽取失败时保留回答，none 表示没有提交候选。生产使用前应评估额外费用、敏感信息与最多 6 秒的抽取等待时间。
+- `MEMORY_AUTO_EXTRACT_ENABLED=true` 后，未显式传 preference 的 `POST /agent/chat` 在成功保存问答后额外调用一次确定性模型。只发送当前用户消息，跳过超长和命中常见敏感模式的输入。单条模式最多接受一个 2 到 200 字的原文连续片段，仍需本人确认。明确提交的 preference 优先。抽取失败时保留回答，none 表示没有提交候选。生产使用前应评估额外费用、敏感信息与最多 6 秒的抽取等待时间。
 - 同步 `POST /agent/dag/run?chatId=demo` 还要求 `AGENT_DAG_OPTIMIZATION_ENABLED=true`。节点共享同一轮的只读历史和偏好，工具范围与只读白名单取交集，不能继承写入授权。最终汇总成功且达到评审门槛后只保存目标和汇总，不分别提交各节点历史。总时限同时受会话执行超时和 DAG 超时约束。
 - 默认固定优先，其他按语义排序，失败时按新近顺序回退。整栈 LiteLLM 默认使用 `memory-embedding` 别名。首次写入遇到集合缺失时按实际维度创建，无建集合权限时需预建 `agent_memory_v1` 集合，使用无名称的 Cosine 向量，维度与嵌入模型一致。将 `MEMORY_QDRANT_URL` 设为内部 REST 基地址（通常使用 6333 端口），通过密钥注入 `MEMORY_QDRANT_API_KEY`，`MEMORY_EMBEDDING_MODEL` 设为现有 LiteLLM 的嵌入别名。仅在批准处理画像的网关上启用。
 - 从 Java 的 `GET /internal/agent-memory/pool` 获取本人的有效集合，最多 50 条。固定项先占召回名额。其余条目与当前问题按每批最多 10 条请求嵌入，开启 Token 预算时逐批预留并按返回用量结算。每轮重新嵌入会产生费用。向量库只收到随机 UUID 与临时向量，查询限定本轮 ID，原文取自 Java。重排后复查画像，期间已失效的内容不注入。嵌入超预算、拥塞、查询失败时按原优先级回退。Java 权威读取失败仍返回 503。
@@ -201,6 +201,14 @@ Compose 默认开启多轮记忆、自动提取、语义重排和优化 DAG。�
 Java 先保留置顶项，其余按新近顺序提供。模型只嵌入问题，Qdrant 返回当前授权记录对应的余弦值。分数为 `40 × cosine + 10 × coverage + 15 / (20 + i)`，i 从 0 开始。新近加分最高 0.75。查询中文双字和完整技术词分别保留首尾各 12 与 8 个去重词。coverage 为候选命中的词权重之和除以整个快照可命中的查询词权重之和，单词权重为 `ln((N + 1) / df)`，没有匹配时为 0。正文不跨请求缓存。缺失、重复、越界命中或无效混合分数触发原顺序降级。排序后仍复核授权快照。
 
 按 mode 观察 `agent_memory_rank_duration_ms` 与 `agent_memory_ranking`。运行 `uv run pytest tests/test_memory_hybrid.py` 可离线重放 20 个合成问题。eval/baseline/memory-hybrid.json 的标注使用从 1 开始的记忆序号，memory-cosine.json 按问题行、记忆列保存同一批 text-embedding-v4 的余弦值，保留六位小数。该数据用于开发回归，不能替代独立盲测。
+
+### M3 多事实候选
+
+先完成 Java conversation V5 迁移并部署兼容的会话服务。单独启动默认保留单条协议，Java 整栈 Compose 默认设置 `MEMORY_MULTI_EXTRACT_ENABLED=true`。需同时启用 MEMORY_AUTO_EXTRACT_ENABLED。显式 preference 仍独占单条入口。关闭多条开关并重启 AgentScope 即可回退，既有候选仍可审核。
+
+每轮最多调用一次抽取模型。只接受 1–5 条、每条 2–200 字的完整原文短句，校验八类稳定 code 和 0–100 的整数自评。过长、敏感、假设、临时请求、问题或模型改写会被过滤。规则偏保守，分句不匹配时可能漏提。模型自评未经校准，不授权写入已确认画像。候选原文即证据，不额外持久化整轮消息。
+
+内部 JWT 传递至 `POST /internal/agent-memory/batch`，仅提交 chatId、generation 和 facts 数组。返回 pending 布尔值。失败或超时不重放写入，保留主回答并以 preferenceStatus=unknown 提示用户核对。离线对照运行 `uv run pytest tests/test_memory_extraction.py tests/test_memory_extensions.py`。
 
 ### 模型网关熔断与降级
 
