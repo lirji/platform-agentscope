@@ -186,6 +186,14 @@ Compose 默认开启多轮记忆、自动提取、语义重排和优化 DAG。�
 - 监控 `agent_memory_ranking` 的 ranked、busy、fallback 和 cleanup_failed。查询结束后按 ID 删除本轮向量。进程崩溃、网络中断或删除失败时可能残留不可被后续请求选中的向量。需限制集合访问、监控残留并按组织保留策略清理。该集合不存业务正文，也不与知识库共用。
 - 回退时先停传 DAG 的 chatId，关闭自动提取，清空 Qdrant 地址、密钥和嵌入别名并重启。短期历史与已确认偏好仍可使用。离线验收运行 `uv run pytest tests/test_memory_extensions.py tests/test_chat_memory.py`。本地实际向量测试需要设置 `MEMORY_TEST_QDRANT_PORT` 指向回环隔离实例，可用空实例或同名二维 Cosine 空集合。测试不依赖真实模型。
 
+### 持久记忆索引 V2（默认关闭）
+
+先升级 Java conversation V4 迁移与兼容接口。两端开启 `MEMORY_INDEX_WRITE=true` 后，Java 后台仅用签名的 `memory:index` 身份提交内部快照。AgentScope 通过 `POST /internal/memory-index` 同步增量，返回 202 续批或 204 完成。向量库仅保存向量、摘要和不透明 ID。每批最多新增 10 条。集合名为 `agent_memory_v2_` 加模型别名 SHA-256 前 20 位十六进制，换模型必须换别名并安排旧集合清理。
+
+回填后开启 `MEMORY_INDEX_READ=true`。查询从 Java 的 `/internal/agent-memory/index-pool` 获取最多 1000 条已授权事实，按当前记录号与正文生成允许命中的点 ID，仅嵌入问题。快照变化时放弃旧结果。索引不完整或故障时保留 Java 排序。回退先关读取，保留同步以传播清除。监控 `agent_memory_ranking` 的 synced、sync_failed、indexed、fallback。
+
+离线测试运行 `uv run pytest tests/test_memory_index.py tests/test_memory_extensions.py`。真实依赖测试使用独立的回环 Qdrant 端口 MEMORY_TEST_QDRANT_PORT 和 Redis 端口 DAG_REDIS_TEST_PORT（默认 46379）及 DAG_REDIS_TEST_PASSWORD。嵌入使用测试替身。
+
 ### 模型网关熔断与降级
 
 默认关闭。LiteLLM 管理供应商路由及单次请求内的故障切换。可在同一网关配置备用别名，

@@ -23,7 +23,12 @@ async def test_actual_http_modes_pass_same_readonly_shadow_contract(shared):
         password = os.getenv("DAG_REDIS_TEST_PASSWORD")
         if not password:
             pytest.skip("requires local Redis")
-        url = "redis://:" + quote(password, safe="") + "@127.0.0.1:46379"
+        url = (
+            "redis://:"
+            + quote(password, safe="")
+            + "@127.0.0.1:"
+            + str(int(os.getenv("DAG_REDIS_TEST_PORT", "46379")))
+        )
     cases = load_dag_cases(Path("eval/baseline/dag-optimization-cases.jsonl"))
     legacy = create_app(settings(), FakeRunner())
     optimized = create_app(

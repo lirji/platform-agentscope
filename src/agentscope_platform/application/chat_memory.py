@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from agentscope_platform.application.dag import READONLY_DAG_TOOLS, AgentDagApplicationService
 from agentscope_platform.application.ports import TextGenerationError, TextGenerator
@@ -41,19 +41,48 @@ class ChatReply(BaseModel):
     )
 
 
+class IndexBatch(BaseModel):
+    """顺序对应的数据库记录号与原文, 所有者只能来自内部令牌。"""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+    record_ids: list[Annotated[int, Field(gt=0)]] = Field(alias="recordIds", max_length=1000)
+    facts: list[Annotated[str, StringConstraints(min_length=1, max_length=2000)]] = Field(
+        max_length=1000
+    )
+
+    @model_validator(mode="after")
+    def validate_rows(self) -> "IndexBatch":
+        if len(self.record_ids) != len(self.facts) or len(set(self.record_ids)) != len(self.facts):
+            raise ValueError("invalid index snapshot")
+        return self
+
+
 class Profile(BaseModel):
     model_config = ConfigDict(strict=True)
     tenant_id: str = Field(alias="tenantId")
     user_id: str = Field(alias="userId")
     enabled: bool
     generation: int = Field(ge=0)
-    pinned_count: int = Field(default=0, alias="pinnedCount", ge=0, le=50)
+    pinned_count: int = Field(default=0, alias="pinnedCount", ge=0, le=1000)
     recall_limit: int | None = Field(default=None, alias="recallLimit", ge=0, le=50)
-    facts: list[Annotated[str, StringConstraints(max_length=2000)]] = Field(max_length=50)
+    facts: list[Annotated[str, StringConstraints(max_length=2000)]] = Field(max_length=1000)
+    record_ids: list[int] | None = Field(default=None, alias="recordIds", max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_pool(self) -> "Profile":
+        if self.record_ids is not None:
+            IndexBatch(recordIds=self.record_ids, facts=self.facts)
+        elif len(self.facts) > 50:
+            raise ValueError("oversized legacy profile")
+        if self.pinned_count > len(self.facts):
+            raise ValueError("invalid pinned count")
+        return self
 
 
 class Ranker(Protocol):
-    async def rank(self, query: str, facts: list[str], context: RunContext) -> list[str]: ...
+    async def rank(
+        self, query: str, facts: list[str], context: RunContext, record_ids: list[int] | None = None
+    ) -> list[str]: ...
 
 
 class Proposal(BaseModel):
@@ -155,7 +184,12 @@ class ChatMemoryService:
                     and pinned < profile.recall_limit
                     and len(rest) >= 2
                 ):
-                    rest = await self.ranker.rank(query, rest, context)
+                    if profile.record_ids is None:
+                        rest = await self.ranker.rank(query, rest, context)
+                    else:
+                        rest = await self.ranker.rank(
+                            query, rest, context, profile.record_ids[pinned:]
+                        )
                     # 向量查询期间可能发生遗忘、修订与到期。快照变化时直接采用新授权集合。
                     latest = await self.profiles.recall(context)
                     if latest != profile:

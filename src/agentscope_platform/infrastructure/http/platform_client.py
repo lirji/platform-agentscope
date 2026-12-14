@@ -75,7 +75,7 @@ class PlatformClient:
         url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory"
         try:
             if self._settings.memory_qdrant_url:
-                url += "/pool"
+                url += "/index-pool" if self._settings.memory_index_read else "/pool"
             return await self._get("conversation", url, context, Profile)
         except PlatformServiceError as exc:
             raise MemoryUnavailable from exc

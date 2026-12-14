@@ -374,6 +374,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.container = container
+    app.state.memory_index = ranker if app_settings.memory_index_write else None
     configure_tracing(app, app_settings)
 
     @app.middleware("http")

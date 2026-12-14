@@ -1,5 +1,9 @@
 # Codex Progress
 
+## 2026-12-14 长期记忆 V2 M1
+
+持久化投影、增量同步、授权集合重排和降级已实现。MEMORY_INDEX_WRITE、MEMORY_INDEX_READ 默认关闭，升级顺序见 README。隔离 MySQL、Redis 和 Qdrant，嵌入使用确定性替身，Java 签名调用确认和清空均返回 204，删除后点数为 0。ruff、mypy、契约快照、688 项测试及 8 个 shadow 样本通过。后续 M2 混合召回与真实模型基线见 Java 仓库 docs/design/memory-knowledge-operations/MEMORY_V2_IMPLEMENTATION.md。
+
 ## 2026-12-14 控制台记忆对话
 
 - 长期记忆模式通过网关调用 /agent/chat。明确查询记忆清单时直接返回当前可见的已确认快照，避免把清单写回 Redis 历史。Java 治理入口保持兼容。

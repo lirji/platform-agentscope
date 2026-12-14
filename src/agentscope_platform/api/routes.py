@@ -18,6 +18,7 @@ from agentscope_platform.application.chat_memory import (
     ChatMemoryService,
     ChatReply,
     ChatRequest,
+    IndexBatch,
     MemoryConflict,
     MemoryUnavailable,
     history_key,
@@ -303,6 +304,23 @@ def _memory_service(request: Request, context: RunContext) -> ChatMemoryService:
     if service is None:
         raise HTTPException(503, "memory chat disabled")
     return service
+
+
+@router.post("/internal/memory-index", include_in_schema=False)
+async def sync_memory_index(
+    payload: IndexBatch, context: RunContextDependency, request: Request
+) -> Response:
+    """专用签名身份才允许提交当前所有者快照。部分完成时由 Java 持久任务续跑。"""
+    if not context.internal_token or context.identity.scopes != {"memory:index"}:
+        raise HTTPException(403, "memory index scope required")
+    index = request.app.state.memory_index
+    if index is None:
+        raise HTTPException(503, "memory indexing disabled")
+    try:
+        complete = await index.sync(payload.record_ids, payload.facts, context)
+    except MemoryUnavailable as exc:
+        raise HTTPException(503, "memory index unavailable") from exc
+    return Response(status_code=204 if complete else 202)
 
 
 @router.post("/agent/chat", tags=["agent"])

@@ -114,6 +114,8 @@ class Settings(BaseSettings):
     memory_chat_enabled: bool = False
     memory_profile_url: str = ""
     memory_auto_extract_enabled: bool = False
+    memory_index_write: bool = False
+    memory_index_read: bool = False
     memory_embedding_model: str = "memory-embedding"
     memory_qdrant_url: str = ""
     memory_qdrant_api_key: SecretStr = SecretStr("")
@@ -382,6 +384,10 @@ class Settings(BaseSettings):
             self.memory_auto_extract_enabled or self.memory_qdrant_url
         ) and not self.memory_profile_url:
             raise ValueError("memory extensions require a profile service")
+        if (self.memory_index_write or self.memory_index_read) and not (
+            self.memory_chat_enabled and self.memory_profile_url and self.memory_qdrant_url
+        ):
+            raise ValueError("persistent index requires memory chat, profile and qdrant")
         if self.memory_qdrant_url and (
             not self.memory_embedding_model.strip()
             or not self.memory_qdrant_url.startswith(("http://", "https://"))

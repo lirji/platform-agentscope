@@ -63,7 +63,12 @@ def test_summary_is_bounded_and_preserves_latest_turn():
 def redis_settings():
     if not os.getenv("DAG_REDIS_TEST_PASSWORD"):
         pytest.skip("requires local Redis")
-    url = "redis://:" + quote(os.environ["DAG_REDIS_TEST_PASSWORD"], safe="") + "@127.0.0.1:46379"
+    url = (
+        "redis://:"
+        + quote(os.environ["DAG_REDIS_TEST_PASSWORD"], safe="")
+        + "@127.0.0.1:"
+        + str(int(os.getenv("DAG_REDIS_TEST_PORT", "46379")))
+    )
     return settings(
         memory_chat_enabled=True,
         memory_profile_url="http://java",

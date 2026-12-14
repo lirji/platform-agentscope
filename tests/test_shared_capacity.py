@@ -30,7 +30,12 @@ async def test_unavailable_store_never_admits_or_leaks_local_slots():
 
 @pytest.mark.skipif(not os.getenv("DAG_REDIS_TEST_PASSWORD"), reason="requires local Redis")
 async def test_two_replicas_share_tenant_and_global_capacity():
-    url = "redis://:" + quote(os.environ["DAG_REDIS_TEST_PASSWORD"], safe="") + "@127.0.0.1:46379"
+    url = (
+        "redis://:"
+        + quote(os.environ["DAG_REDIS_TEST_PASSWORD"], safe="")
+        + "@127.0.0.1:"
+        + str(int(os.getenv("DAG_REDIS_TEST_PORT", "46379")))
+    )
     ns = uuid4().hex
     first, second = [RedisDagCapacity(url, ns, 2, 1, 1) for _ in range(2)]
     started = asyncio.Event()
