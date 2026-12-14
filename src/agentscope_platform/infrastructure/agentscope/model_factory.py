@@ -45,6 +45,7 @@ def build_openai_chat_model(
         settings.token_budget_enabled
         or settings.agent_dag_optimization_enabled
         or settings.gateway_circuit_threshold
+        or settings.memory_auto_extract_enabled
     ):
         # AgentScope 和 OpenAI 客户端各有重试机制。一次预留只允许一次供应商请求。
         client_options["max_retries"] = 0

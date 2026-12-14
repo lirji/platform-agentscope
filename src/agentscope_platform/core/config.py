@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     agent_reflexion_weight_clarity: float = Field(default=0.2, ge=0)
     memory_chat_enabled: bool = False
     memory_profile_url: str = ""
+    memory_auto_extract_enabled: bool = False
+    memory_embedding_model: str = ""
+    memory_qdrant_url: str = ""
+    memory_qdrant_api_key: SecretStr = SecretStr("")
     agent_session_store: Literal["memory", "redis"] = "memory"
     agent_session_redis_url: SecretStr = SecretStr("")
     agent_session_redis_namespace: str = Field(
@@ -366,6 +370,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ASYNC_TASK_TOKEN_SAFETY_SECONDS must exceed ASYNC_TASK_REQUEST_TIMEOUT_SECONDS"
             )
+        if (
+            self.memory_auto_extract_enabled or self.memory_qdrant_url
+        ) and not self.memory_profile_url:
+            raise ValueError("memory extensions require a profile service")
+        if self.memory_qdrant_url and (
+            not self.memory_embedding_model.strip()
+            or not self.memory_qdrant_url.startswith(("http://", "https://"))
+        ):
+            raise ValueError("Qdrant requires HTTP URL and embedding model alias")
+        if self.memory_auto_extract_enabled and self.agent_planner_max_retries:
+            raise ValueError("automatic memory extraction requires fail-once generation")
         if self.memory_chat_enabled and self.agent_session_store != "redis":
             raise ValueError("memory chat requires redis session storage")
         if self.memory_profile_url and not self.memory_profile_url.startswith(

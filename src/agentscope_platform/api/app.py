@@ -62,6 +62,7 @@ from agentscope_platform.domain.agent import ExecutionVersions
 from agentscope_platform.domain.tool import ToolMetadata
 from agentscope_platform.domain.versioning import build_execution_versions
 from agentscope_platform.infrastructure.agentscope.governed_tools import GovernedToolset
+from agentscope_platform.infrastructure.agentscope.memory_ranker import MemoryRanker
 from agentscope_platform.infrastructure.agentscope.planner import (
     AgentScopeDagPlanner,
 )
@@ -271,12 +272,15 @@ def create_app(
         namespace=app_settings.agent_session_redis_namespace,
     )
     history = RedisChatHistory(app_settings) if app_settings.memory_chat_enabled else None
+    ranker = MemoryRanker(app_settings) if history and app_settings.memory_qdrant_url else None
     container = Container(
         chat_service=ChatMemoryService(
             history,
             app_text_generator,
             platform_client if app_settings.memory_profile_url else None,
             app_settings.agent_timeout_seconds,
+            ranker=ranker,
+            auto_extract=app_settings.memory_auto_extract_enabled,
         )
         if history
         else None,
@@ -355,6 +359,8 @@ def create_app(
             await sandbox_gateway.close()
             await app_readiness_probe.close()
             await confirmation_service.close()
+            if ranker:
+                await ranker.close()
             if history:
                 await history.close()
             await session_store.close()

@@ -392,11 +392,24 @@ async def run_agent_dag(
     payload: AgentDagRunRequest,
     context: RunContextDependency,
     request: Request,
+    chat_id: str | None = Query(default=None, alias="chatId", pattern=r"^[A-Za-z0-9_-]{1,96}$"),
 ) -> AgentDagRunReply:
     service = cast(
         AgentDagApplicationService,
         request.app.state.container.dag_service,
     )
+    if chat_id is not None:
+        memory = _memory_service(request, context)
+        if not request.app.state.container.settings.agent_dag_optimization_enabled:
+            raise HTTPException(503, "memory requires optimized DAG")
+        try:
+            return await memory.run_dag(service, payload, context, chat_id)
+        except MemoryConflict as exc:
+            raise HTTPException(409, "chat busy or cleared") from exc
+        except MemoryUnavailable as exc:
+            raise HTTPException(503, "memory unavailable") from exc
+        except TimeoutError as exc:
+            raise HTTPException(504, "chat timed out") from exc
     return await service.run(payload, context)
 
 

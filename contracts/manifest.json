@@ -51,7 +51,7 @@
     "legacy/reflexion-request.schema.json": "sha256:bb1151a837cfacff71cf9689c8eb6b21beb465f890edd31e8bf852fd87970383",
     "legacy/vote-reply.schema.json": "sha256:03f3d18369d33536190b0b620092e8ab522936f6502edc0634f048aa28ed1d1f",
     "legacy/vote-request.schema.json": "sha256:5966278b9e793c3a37c056aac9cced552d3ec862b387dfbebdb50642b62e5cb7",
-    "openapi.json": "sha256:c9f237769599b3786d7bfef8ff99f4fb2a55d93b44329e03df15095bc908ec2c"
+    "openapi.json": "sha256:c2ac46b1778e6c00b72c7d864523efc7f2912597fd019bd14dc1cf123c2bda97"
   },
   "schema_version": "1"
 }

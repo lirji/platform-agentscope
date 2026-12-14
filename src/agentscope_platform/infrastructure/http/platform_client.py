@@ -74,6 +74,8 @@ class PlatformClient:
         """画像归属来自转发的内部 JWT, 不接收用户传入的身份参数。"""
         url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory"
         try:
+            if self._settings.memory_qdrant_url:
+                url += "/pool"
             return await self._get("conversation", url, context, Profile)
         except PlatformServiceError as exc:
             raise MemoryUnavailable from exc
