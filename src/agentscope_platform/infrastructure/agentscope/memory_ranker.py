@@ -5,12 +5,14 @@ import json
 import logging
 import math
 from hashlib import sha256
+from time import perf_counter
 from uuid import UUID, uuid4
 
 import httpx
 from opentelemetry import metrics
 
 from agentscope_platform.application.chat_memory import MemoryUnavailable
+from agentscope_platform.application.memory_ranking import hybrid_order
 from agentscope_platform.core.config import Settings
 from agentscope_platform.domain.agent import RunContext
 from agentscope_platform.infrastructure.agentscope.budget_model import (
@@ -20,6 +22,11 @@ from agentscope_platform.infrastructure.agentscope.budget_model import (
 
 log = logging.getLogger(__name__)
 _events = metrics.get_meter("agentscope_platform.memory").create_counter("agent_memory_ranking")
+
+
+_latency = metrics.get_meter("agentscope_platform.memory").create_histogram(
+    "agent_memory_rank_duration_ms", unit="ms"
+)
 
 
 class MemoryRanker:
@@ -144,6 +151,10 @@ class MemoryRanker:
         if self.slots.locked():
             _events.add(1, {"status": "busy"})
             return facts
+        mode = (
+            self.settings.memory_index_ranking if self.settings.memory_index_read else "temporary"
+        )
+        started = perf_counter()
         try:
             async with self.slots, asyncio.timeout(6):
                 if self.settings.memory_index_read:
@@ -162,14 +173,29 @@ class MemoryRanker:
                             "params": {"exact": True},
                         },
                     )
-                    hits = [
-                        hit["id"] for hit in reply.raise_for_status().json()["result"]["points"]
-                    ]
-                    if len(hits) != len(ids) or set(hits) != set(ids):
+                    hits = reply.raise_for_status().json()["result"]["points"]
+                    if len(hits) != len(ids) or {hit["id"] for hit in hits} != set(ids):
                         raise ValueError("incomplete index")
-                    by_id = dict(zip(ids, facts, strict=True))
-                    _events.add(1, {"status": "indexed"})
-                    return [by_id[key] for key in hits]
+                    # 仅使用授权点的分数。混合排序先恢复 Java 顺序, 不能用向量命中顺序推算新近程度。
+                    if mode == "hybrid":
+                        scores = {hit["id"]: hit["score"] for hit in hits}
+                        if any(
+                            type(score) not in (float, int) or not -1.0001 <= score <= 1.0001
+                            for score in scores.values()
+                        ):
+                            raise ValueError("invalid cosine score")
+                        aligned = [scores[key] for key in ids]
+                        # 大画像的分词可能阻塞事件循环。复用已有并发上限, 不按条创建任务。
+                        if sum(map(len, facts)) > 65536:
+                            order = await asyncio.to_thread(hybrid_order, query, facts, aligned)
+                        else:
+                            order = hybrid_order(query, facts, aligned)
+                        ranked = [facts[i] for i in order]
+                    else:
+                        by_id = dict(zip(ids, facts, strict=True))
+                        ranked = [by_id[hit["id"]] for hit in hits]
+                    _events.add(1, {"status": "indexed", "mode": mode})
+                    return ranked
                 vectors = await self._vectors([query, *facts], context)
                 ranked = await self._search(vectors, facts)
                 _events.add(1, {"status": "ranked"})
@@ -184,8 +210,10 @@ class MemoryRanker:
             OverflowError,
             ModelBudgetError,
         ):
-            _events.add(1, {"status": "fallback"})
+            _events.add(1, {"status": "fallback", "mode": mode})
             return facts
+        finally:
+            _latency.record((perf_counter() - started) * 1000, {"mode": mode})
 
     @staticmethod
     def _points(

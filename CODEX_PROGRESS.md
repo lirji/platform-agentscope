@@ -1,5 +1,9 @@
 # Codex Progress
 
+## 2026-12-14 长期记忆 V2 M2
+
+新增 MEMORY_INDEX_RANKING=hybrid，持久读取默认仍为 semantic。合成记忆 60 条、问题 20 个，首次嵌入 8 批共 656 token，冻结余弦矩阵供离线回归。首位命中 17→19，前五相关标注 21→22，仅作开发评测。真实隔离 Qdrant、Redis 下 709 项测试和 8 个 shadow 样本通过，ruff、mypy、契约检查通过。Java 项目实施方案记录容量测试和回退。未切换运行栈。下一项 M3 先扩展候选协议，保留单条兼容和代次校验。
+
 ## 2026-12-14 长期记忆 V2 M1
 
 持久化投影、增量同步、授权集合重排和降级已实现。MEMORY_INDEX_WRITE、MEMORY_INDEX_READ 默认关闭，升级顺序见 README。隔离 MySQL、Redis 和 Qdrant，嵌入使用确定性替身，Java 签名调用确认和清空均返回 204，删除后点数为 0。ruff、mypy、契约快照、688 项测试及 8 个 shadow 样本通过。后续 M2 混合召回与真实模型基线见 Java 仓库 docs/design/memory-knowledge-operations/MEMORY_V2_IMPLEMENTATION.md。

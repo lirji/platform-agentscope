@@ -194,6 +194,14 @@ Compose 默认开启多轮记忆、自动提取、语义重排和优化 DAG。�
 
 离线测试运行 `uv run pytest tests/test_memory_index.py tests/test_memory_extensions.py`。真实依赖测试使用独立的回环 Qdrant 端口 MEMORY_TEST_QDRANT_PORT 和 Redis 端口 DAG_REDIS_TEST_PORT（默认 46379）及 DAG_REDIS_TEST_PASSWORD。嵌入使用测试替身。
 
+### M2 混合记忆排序
+
+仅在持久索引读取开启时使用 `MEMORY_INDEX_RANKING=hybrid`。默认 `semantic` 也是单独回退排序的配置，不影响同步或删除。旧临时重排与无查询的记忆清单保持原逻辑。启动时拒绝未知模式。
+
+Java 先保留置顶项，其余按新近顺序提供。模型只嵌入问题，Qdrant 返回当前授权记录对应的余弦值。分数为 `40 × cosine + 10 × coverage + 15 / (20 + i)`，i 从 0 开始。新近加分最高 0.75。查询中文双字和完整技术词分别保留首尾各 12 与 8 个去重词。coverage 为候选命中的词权重之和除以整个快照可命中的查询词权重之和，单词权重为 `ln((N + 1) / df)`，没有匹配时为 0。正文不跨请求缓存。缺失、重复、越界命中或无效混合分数触发原顺序降级。排序后仍复核授权快照。
+
+按 mode 观察 `agent_memory_rank_duration_ms` 与 `agent_memory_ranking`。运行 `uv run pytest tests/test_memory_hybrid.py` 可离线重放 20 个合成问题。eval/baseline/memory-hybrid.json 的标注使用从 1 开始的记忆序号，memory-cosine.json 按问题行、记忆列保存同一批 text-embedding-v4 的余弦值，保留六位小数。该数据用于开发回归，不能替代独立盲测。
+
 ### 模型网关熔断与降级
 
 默认关闭。LiteLLM 管理供应商路由及单次请求内的故障切换。可在同一网关配置备用别名，

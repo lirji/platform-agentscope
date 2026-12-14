@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     memory_auto_extract_enabled: bool = False
     memory_index_write: bool = False
     memory_index_read: bool = False
+    memory_index_ranking: Literal["semantic", "hybrid"] = "semantic"
     memory_embedding_model: str = "memory-embedding"
     memory_qdrant_url: str = ""
     memory_qdrant_api_key: SecretStr = SecretStr("")
