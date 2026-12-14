@@ -149,6 +149,29 @@ AgentScope state。版本化能力发现使用 `GET /agent/capabilities/registry
 响应保持不变。契约、安全恢复与回滚见
 [Agent 会话检查点与能力注册](docs/agent-sessions-and-capabilities.md)。
 
+### 多轮对话和长期偏好
+
+默认关闭。先在各副本设置 `MEMORY_CHAT_ENABLED=true`、`AGENT_SESSION_STORE=redis`，
+通过密钥注入 `AGENT_SESSION_REDIS_URL`，使用相同的 `AGENT_SESSION_REDIS_NAMESPACE`。
+只需短期对话时留空 `MEMORY_PROFILE_URL`。需要跨会话偏好时，将它设为 Java
+`conversation-service` 的内部基地址，例如 `http://conversation-service:8081`。
+先升级 Java 到含 `1970be8` 的版本，启用 JDBC 画像和内部 JWT 校验。
+两个服务必须信任相同的签发方。客户端通过网关调用，需同时拥有 `chat` 和 `agent` 权限。
+
+| 用途 | 请求 | 示例请求体 |
+| --- | --- | --- |
+| 开始或继续无工具对话 | `POST /agent/chat` | `{"chatId":"demo","message":"帮我比较两种缓存方案","preference":"偏好 Java 示例"}` |
+| 在同一对话中询问只读 Agent | `POST /agent/run?chatId=demo` | `{"goal":"查一下知识库对第二种方案的建议"}` |
+| 清除短期历史 | `DELETE /agent/chat/demo` | 无，成功返回 204 |
+
+- `chatId` 为 1 到 96 位字母、数字、下划线或连字符。相同租户、用户和会话共享历史。部门或权限集合改变后不复用上一轮历史。Agent 带 chatId 时仅允许只读工具，去掉确认授权，不发送副作用命令。省略 chatId 的原有 `/agent/run` 不读写历史。异步、DAG、执行检查点及独立会话候选不接入该短期历史。
+- `/agent/chat` 返回 `{"reply":"…","preferenceStatus":"pending"}`。可选字段 `preference` 只将用户显式提交的文字送审。none 表示未提交，pending 表示待确认，declined 表示未新增，unknown 表示对话已保存但提交结果未知，应查询治理列表，避免重放本轮。
+- 通过 `GET /memory/governance` 查看候选，向 `POST /memory/governance/{recordId}/decision` 提交例如 `{"expectedVersion":1,"action":"APPROVE"}`，版本取自列表。此后换 chatId 仍可召回。每轮从 Java 读取已确认、未过期的偏好，最多使用最近 4096 字节的完整条目。停用或遗忘会影响后续画像读取。历史回复中已经出现的信息需另行清除。
+- 历史保留最近 10 轮和最多 4 条较早问答摘录，按序列化 UTF-8 大小再限制到 12 KiB。超长单轮也可能被截为摘录。只保存成功问答，遮盖常见邮箱、手机号和身份证号。Redis 中仍有业务正文，需限制访问并设置保留期。成功写入按 `AGENT_SESSION_TTL_SECONDS` 刷新，默认 24 小时。不要输入密码、令牌等敏感信息。
+- 同一会话并发或生成期间被清除时返回 409。Redis 或已配置的画像读取失败返回 503，不带空背景继续生成。清除历史不会删除长期偏好。回滚时先让客户端停止传 chatId，按需清除会话，再关闭 `MEMORY_CHAT_ENABLED`、清空画像地址并重启。无需删除共享 Redis 或回滚 Java 数据库。
+
+运行 `uv run pytest tests/test_chat_memory.py` 验证契约及 SDK 请求。设置本地 dev_infra 的 `DAG_REDIS_TEST_PASSWORD` 后还会验证 Redis 跨实例续聊、并发和清除。
+
 ### 模型网关熔断与降级
 
 默认关闭。LiteLLM 管理供应商路由及单次请求内的故障切换。可在同一网关配置备用别名，

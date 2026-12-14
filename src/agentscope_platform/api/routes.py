@@ -14,6 +14,14 @@ from agentscope_platform.application.async_task import (
     AsyncTaskManager,
     AsyncTaskNotFoundError,
 )
+from agentscope_platform.application.chat_memory import (
+    ChatMemoryService,
+    ChatReply,
+    ChatRequest,
+    MemoryConflict,
+    MemoryUnavailable,
+    history_key,
+)
 from agentscope_platform.application.confirmation import (
     ToolConfirmationDeniedError,
     ToolConfirmationService,
@@ -31,7 +39,7 @@ from agentscope_platform.application.sibling import (
     VotingService,
 )
 from agentscope_platform.application.workflow_ai import WorkflowAiDraftService
-from agentscope_platform.domain.agent import AgentRunReply, AgentRunRequest
+from agentscope_platform.domain.agent import AgentRunReply, AgentRunRequest, RunContext
 from agentscope_platform.domain.async_task import (
     AgentAsyncTask,
     AgentTaskCancelReply,
@@ -288,6 +296,42 @@ async def issue_tool_confirmation(
         raise HTTPException(status_code=status_code, detail=detail) from exc
 
 
+def _memory_service(request: Request, context: RunContext) -> ChatMemoryService:
+    if not context.internal_token or not {"agent", "chat"}.issubset(context.identity.scopes):
+        raise HTTPException(403, "agent and chat scopes required")
+    service: ChatMemoryService | None = request.app.state.container.chat_service
+    if service is None:
+        raise HTTPException(503, "memory chat disabled")
+    return service
+
+
+@router.post("/agent/chat", tags=["agent"])
+async def chat(payload: ChatRequest, context: RunContextDependency, request: Request) -> ChatReply:
+    """使用同一 chatId 续聊。显式偏好需用户另行确认。"""
+    try:
+        return await _memory_service(request, context).chat(payload, context)
+    except MemoryConflict as exc:
+        raise HTTPException(409, "chat busy or cleared") from exc
+    except MemoryUnavailable as exc:
+        raise HTTPException(503, "memory unavailable") from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, "chat timed out") from exc
+
+
+@router.delete("/agent/chat/{chat_id}", status_code=204, tags=["agent"])
+async def clear_chat(
+    chat_id: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,96}$")],
+    context: RunContextDependency,
+    request: Request,
+) -> Response:
+    """仅删除当前用户的指定会话。长期画像由 Java 治理入口管理。"""
+    try:
+        await _memory_service(request, context).store.clear(history_key(context, chat_id))
+    except MemoryUnavailable as exc:
+        raise HTTPException(503, "memory unavailable") from exc
+    return Response(status_code=204)
+
+
 @router.post(
     "/agent/run",
     response_model=AgentRunReply,
@@ -298,8 +342,9 @@ async def run_agent(
     context: RunContextDependency,
     request: Request,
     response: Response,
+    chat_id: str | None = Query(default=None, alias="chatId", pattern=r"^[A-Za-z0-9_-]{1,96}$"),
 ) -> AgentRunReply:
-    return await _run_agent(payload, context, request, response)
+    return await _run_agent(payload, context, request, response, chat_id)
 
 
 @router.post(
@@ -333,8 +378,9 @@ async def run_candidate_agent(
     context: RunContextDependency,
     request: Request,
     response: Response,
+    chat_id: str | None = Query(default=None, alias="chatId", pattern=r"^[A-Za-z0-9_-]{1,96}$"),
 ) -> AgentRunReply:
-    return await _run_agent(payload, context, request, response)
+    return await _run_agent(payload, context, request, response, chat_id)
 
 
 @router.post(
@@ -659,12 +705,25 @@ async def _run_agent(
     context: RunContextDependency,
     request: Request,
     response: Response,
+    chat_id: str | None,
 ) -> AgentRunReply:
     service = cast(
         AgentApplicationService,
         request.app.state.container.agent_service,
     )
-    reply = await service.run(payload, context)
+    if chat_id is None:
+        reply = await service.run(payload, context)
+    else:
+        try:
+            reply = await _memory_service(request, context).run_agent(
+                service, payload, context, chat_id
+            )
+        except MemoryConflict as exc:
+            raise HTTPException(409, "chat busy or cleared") from exc
+        except MemoryUnavailable as exc:
+            raise HTTPException(503, "memory unavailable") from exc
+        except TimeoutError as exc:
+            raise HTTPException(504, "chat timed out") from exc
     versions = request.app.state.container.execution_versions
     response.headers["X-Agent-Prompt-Version"] = versions.prompt_version
     response.headers["X-Agent-Model-Version"] = versions.model_version

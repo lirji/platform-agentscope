@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel
 
+from agentscope_platform.application.chat_memory import MemoryUnavailable, Profile, Proposal
 from agentscope_platform.core.config import Settings
 from agentscope_platform.core.deadline import outbound_deadline_epoch_ms
 from agentscope_platform.domain.agent import RunContext
@@ -68,6 +69,30 @@ class PlatformClient:
     async def close(self) -> None:
         if self._owns_client:
             await self._client.aclose()
+
+    async def recall(self, context: RunContext) -> Profile:
+        """画像归属来自转发的内部 JWT, 不接收用户传入的身份参数。"""
+        url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory"
+        try:
+            return await self._get("conversation", url, context, Profile)
+        except PlatformServiceError as exc:
+            raise MemoryUnavailable from exc
+
+    async def propose(
+        self, context: RunContext, chat_id: str, text: str, generation: int
+    ) -> Proposal:
+        """不自动重试候选写入, 避免结果未知时再次提交。"""
+        url = self._settings.memory_profile_url.rstrip("/") + "/internal/agent-memory"
+        try:
+            return await self._post(
+                "conversation",
+                url,
+                {"chatId": chat_id, "text": text, "generation": generation},
+                context,
+                Proposal,
+            )
+        except PlatformServiceError as exc:
+            raise MemoryUnavailable from exc
 
     async def query_knowledge(
         self,

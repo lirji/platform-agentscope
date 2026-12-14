@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     agent_reflexion_weight_correctness: float = Field(default=0.4, ge=0)
     agent_reflexion_weight_completeness: float = Field(default=0.4, ge=0)
     agent_reflexion_weight_clarity: float = Field(default=0.2, ge=0)
+    memory_chat_enabled: bool = False
+    memory_profile_url: str = ""
     agent_session_store: Literal["memory", "redis"] = "memory"
     agent_session_redis_url: SecretStr = SecretStr("")
     agent_session_redis_namespace: str = Field(
@@ -364,6 +366,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ASYNC_TASK_TOKEN_SAFETY_SECONDS must exceed ASYNC_TASK_REQUEST_TIMEOUT_SECONDS"
             )
+        if self.memory_chat_enabled and self.agent_session_store != "redis":
+            raise ValueError("memory chat requires redis session storage")
+        if self.memory_profile_url and not self.memory_profile_url.startswith(
+            ("http://", "https://")
+        ):
+            raise ValueError("memory profile requires an internal HTTP base URL")
         if self.agent_session_lease_seconds >= self.agent_session_ttl_seconds:
             raise ValueError(
                 "AGENT_SESSION_LEASE_SECONDS must be less than AGENT_SESSION_TTL_SECONDS"

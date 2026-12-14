@@ -796,6 +796,65 @@
         "title": "ChainStepResult",
         "type": "object"
       },
+      "ChatReply": {
+        "properties": {
+          "preferenceStatus": {
+            "enum": [
+              "none",
+              "pending",
+              "declined",
+              "unknown"
+            ],
+            "title": "Preferencestatus",
+            "type": "string"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reply",
+          "preferenceStatus"
+        ],
+        "title": "ChatReply",
+        "type": "object"
+      },
+      "ChatRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "chatId": {
+            "pattern": "^[A-Za-z0-9_-]{1,96}$",
+            "title": "Chatid",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "preference": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preference"
+          }
+        },
+        "required": [
+          "chatId",
+          "message"
+        ],
+        "title": "ChatRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1440,6 +1499,85 @@
         ]
       }
     },
+    "/agent/chat": {
+      "post": {
+        "description": "使用同一 chatId 续聊。显式偏好需用户另行确认。",
+        "operationId": "chat_agent_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/chat/{chat_id}": {
+      "delete": {
+        "description": "仅删除当前用户的指定会话。长期画像由 Java 治理入口管理。",
+        "operationId": "clear_chat_agent_chat__chat_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,96}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Chat",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/agent/dag/plan-run": {
       "post": {
         "operationId": "plan_and_run_agent_dag_agent_dag_plan_run_post",
@@ -1807,6 +1945,25 @@
     "/agent/run": {
       "post": {
         "operationId": "run_agent_agent_run_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "chatId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,96}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chatid"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

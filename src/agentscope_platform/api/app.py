@@ -12,6 +12,7 @@ from agentscope_platform.application.async_task import (
     AsyncTaskManager,
     AsyncTaskRejectedError,
 )
+from agentscope_platform.application.chat_memory import ChatMemoryService
 from agentscope_platform.application.confirmation import ToolConfirmationService
 from agentscope_platform.application.dag import (
     AgentDagApplicationService,
@@ -104,6 +105,7 @@ from agentscope_platform.infrastructure.observability.setup import (
 from agentscope_platform.infrastructure.persistence.agent_session import (
     build_agent_session_store,
 )
+from agentscope_platform.infrastructure.persistence.chat_memory import RedisChatHistory
 from agentscope_platform.infrastructure.persistence.dag_capacity import RedisDagCapacity
 from agentscope_platform.infrastructure.sandbox.client import HttpRemoteSandboxGateway
 from agentscope_platform.infrastructure.security.internal_jwt import InternalJwtVerifier
@@ -117,6 +119,7 @@ from agentscope_platform.infrastructure.security.tool_confirmation import (
 class Container:
     settings: Settings
     jwt_verifier: InternalJwtVerifier
+    chat_service: ChatMemoryService | None
     agent_service: AgentApplicationService
     dag_service: AgentDagApplicationService
     planning_service: AgentDagPlanningService
@@ -267,7 +270,16 @@ def create_app(
         redis_url=app_settings.agent_session_redis_url.get_secret_value(),
         namespace=app_settings.agent_session_redis_namespace,
     )
+    history = RedisChatHistory(app_settings) if app_settings.memory_chat_enabled else None
     container = Container(
+        chat_service=ChatMemoryService(
+            history,
+            app_text_generator,
+            platform_client if app_settings.memory_profile_url else None,
+            app_settings.agent_timeout_seconds,
+        )
+        if history
+        else None,
         settings=app_settings,
         jwt_verifier=InternalJwtVerifier(app_settings),
         agent_service=AgentApplicationService(app_runner),
@@ -343,6 +355,8 @@ def create_app(
             await sandbox_gateway.close()
             await app_readiness_probe.close()
             await confirmation_service.close()
+            if history:
+                await history.close()
             await session_store.close()
 
     app = FastAPI(

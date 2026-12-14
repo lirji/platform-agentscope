@@ -30,6 +30,7 @@ class RunContext:
     idempotency_key: str | None = None
     # 服务端只可收窄节点能力; None 保持旧调用行为, 空集合表示禁止工具。
     allowed_tools: frozenset[str] | None = None
+    chat_memory: str | None = field(default=None, repr=False)
 
     def has_confirmation_for_tool(self, tool_name: str) -> bool:
         return any(
