@@ -114,7 +114,7 @@ class Settings(BaseSettings):
     memory_chat_enabled: bool = False
     memory_profile_url: str = ""
     memory_auto_extract_enabled: bool = False
-    memory_embedding_model: str = ""
+    memory_embedding_model: str = "memory-embedding"
     memory_qdrant_url: str = ""
     memory_qdrant_api_key: SecretStr = SecretStr("")
     agent_session_store: Literal["memory", "redis"] = "memory"
@@ -370,6 +370,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ASYNC_TASK_TOKEN_SAFETY_SECONDS must exceed ASYNC_TASK_REQUEST_TIMEOUT_SECONDS"
             )
+        # 非 Docker 启动也按已提供的依赖启用记忆, 显式关闭或留空优先。
+        if "memory_chat_enabled" not in self.model_fields_set:
+            self.memory_chat_enabled = self.agent_session_store == "redis"
+        if self.memory_chat_enabled and self.memory_profile_url:
+            if "memory_auto_extract_enabled" not in self.model_fields_set:
+                self.memory_auto_extract_enabled = True
+            if "memory_qdrant_url" not in self.model_fields_set:
+                self.memory_qdrant_url = "http://localhost:6333"
         if (
             self.memory_auto_extract_enabled or self.memory_qdrant_url
         ) and not self.memory_profile_url:

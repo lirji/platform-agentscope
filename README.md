@@ -112,8 +112,8 @@ Java 服务分离管理端口时，为 `ASYNC_TASK`、`KNOWLEDGE`、`ANALYTICS`�
 
 同步 DAG 入口为 `/agent/dag/run`，与 `/agent/run` 一样强制校验内部 JWT。请求格式、
 兼容行为与限制见 [DAG 编排指南](docs/dag-orchestration.md)。
-可选 `AGENT_DAG_OPTIMIZATION_ENABLED=true` 启用失败依赖跳过、就绪调度、无工具汇总、
-整体预算和有条件结果复用；inline 默认关闭，API/worker 默认开启并启用[节点持久恢复](docs/dag-recovery.md)。
+Compose 默认通过 `AGENT_DAG_OPTIMIZATION_ENABLED=true` 启用失败依赖跳过、就绪调度、无工具汇总、
+整体预算和有条件结果复用。直接启动时 inline 默认关闭，API/worker 默认开启并启用[节点持久恢复](docs/dag-recovery.md)。
 
 多副本可通过 `AGENT_DAG_CAPACITY_REDIS_URL` 共享 DAG worker 槽位。
 租户日预算沿用 Java 计量服务，可选在额度不足时缩短模型输出。
@@ -151,9 +151,9 @@ AgentScope state。版本化能力发现使用 `GET /agent/capabilities/registry
 
 ### 多轮对话和长期偏好
 
-默认关闭。先在各副本设置 `MEMORY_CHAT_ENABLED=true`、`AGENT_SESSION_STORE=redis`，
+Compose 默认开启多轮记忆、自动提取、语义重排和优化 DAG。独立 Compose 默认连接宿主机 Redis、Java 和 Qdrant，已有 .env 若指定 memory 存储需改成 redis 并设置有效连接地址。直接启动时根据 Redis 和画像地址自动启用相应功能。各副本使用 `MEMORY_CHAT_ENABLED=true`、`AGENT_SESSION_STORE=redis`，
 通过密钥注入 `AGENT_SESSION_REDIS_URL`，使用相同的 `AGENT_SESSION_REDIS_NAMESPACE`。
-只需短期对话时留空 `MEMORY_PROFILE_URL`。需要跨会话偏好时，将它设为 Java
+只需短期对话时设置 `MEMORY_AUTO_EXTRACT_ENABLED=false` 并清空 `MEMORY_QDRANT_URL` 和 `MEMORY_PROFILE_URL`。需要跨会话偏好时，将它设为 Java
 `conversation-service` 的内部基地址，例如 `http://conversation-service:8081`。
 先升级 Java 到含 `1970be8` 的版本，启用 JDBC 画像和内部 JWT 校验。
 两个服务必须信任相同的签发方。客户端通过网关调用，需同时拥有 `chat` 和 `agent` 权限。
@@ -169,7 +169,7 @@ AgentScope state。版本化能力发现使用 `GET /agent/capabilities/registry
 - `/agent/chat` 返回 `{"reply":"…","preferenceStatus":"pending"}`。可选字段 `preference` 只将用户显式提交的文字送审。none 表示未提交，pending 表示待确认，declined 表示未新增，unknown 表示对话已保存但提交结果未知，应查询治理列表，避免重放本轮。
 - 通过 `GET /memory/governance` 查看候选，向 `POST /memory/governance/{recordId}/decision` 提交例如 `{"expectedVersion":1,"action":"APPROVE"}`，版本取自列表。此后换 chatId 仍可召回。每轮从 Java 读取已确认、未过期的偏好，最多使用最近 4096 字节的完整条目。停用或遗忘会影响后续画像读取。历史回复中已经出现的信息需另行清除。
 - 历史保留最近 10 轮和最多 4 条较早问答摘录，按序列化 UTF-8 大小再限制到 12 KiB。超长单轮也可能被截为摘录。只保存成功问答，遮盖常见邮箱、手机号和身份证号。Redis 中仍有业务正文，需限制访问并设置保留期。成功写入按 `AGENT_SESSION_TTL_SECONDS` 刷新，默认 24 小时。不要输入密码、令牌等敏感信息。
-- 同一会话并发或生成期间被清除时返回 409。Redis 或已配置的画像读取失败返回 503，不带空背景继续生成。清除历史不会删除长期偏好。回滚时先让客户端停止传 chatId，按需清除会话，再关闭 `MEMORY_CHAT_ENABLED`、清空画像地址并重启。无需删除共享 Redis 或回滚 Java 数据库。
+- 同一会话并发或生成期间被清除时返回 409。Redis 或已配置的画像读取失败返回 503，不带空背景继续生成。清除历史不会删除长期偏好。回滚时先让客户端停止传 chatId，按需清除会话，再关闭 `MEMORY_CHAT_ENABLED` 并重启。无需删除共享 Redis 或回滚 Java 数据库。
 
 运行 `uv run pytest tests/test_chat_memory.py` 验证契约及 SDK 请求。设置本地 dev_infra 的 `DAG_REDIS_TEST_PASSWORD` 后还会验证 Redis 跨实例续聊、并发和清除。
 
@@ -179,10 +179,10 @@ AgentScope state。版本化能力发现使用 `GET /agent/capabilities/registry
 
 - `MEMORY_AUTO_EXTRACT_ENABLED=true` 后，未显式传 preference 的 `POST /agent/chat` 在成功保存问答后额外调用一次确定性模型。只发送当前用户消息，跳过超长和命中常见敏感模式的输入。最多接受一个 2 到 200 字的原文连续片段，仍需本人确认。明确提交的 preference 优先。抽取失败时保留回答，none 表示没有提交候选。生产使用前应评估额外费用、敏感信息与最多 6 秒的抽取等待时间。
 - 同步 `POST /agent/dag/run?chatId=demo` 还要求 `AGENT_DAG_OPTIMIZATION_ENABLED=true`。节点共享同一轮的只读历史和偏好，工具范围与只读白名单取交集，不能继承写入授权。最终汇总成功且达到评审门槛后只保存目标和汇总，不分别提交各节点历史。总时限同时受会话执行超时和 DAG 超时约束。
-- 默认按固定优先、同组新近优先选择。启用向量重排前，在专用 Qdrant 中创建 `agent_memory_v1` 集合，使用无名称的 Cosine 向量，维度与嵌入模型一致。将 `MEMORY_QDRANT_URL` 设为内部 REST 基地址（通常使用 6333 端口），通过密钥注入 `MEMORY_QDRANT_API_KEY`，`MEMORY_EMBEDDING_MODEL` 设为现有 LiteLLM 的嵌入别名。仅在批准处理画像的网关上启用。
+- 默认固定优先，其他按语义排序，失败时按新近顺序回退。整栈 LiteLLM 默认使用 `memory-embedding` 别名。首次写入遇到集合缺失时按实际维度创建，无建集合权限时需预建 `agent_memory_v1` 集合，使用无名称的 Cosine 向量，维度与嵌入模型一致。将 `MEMORY_QDRANT_URL` 设为内部 REST 基地址（通常使用 6333 端口），通过密钥注入 `MEMORY_QDRANT_API_KEY`，`MEMORY_EMBEDDING_MODEL` 设为现有 LiteLLM 的嵌入别名。仅在批准处理画像的网关上启用。
 - 从 Java 的 `GET /internal/agent-memory/pool` 获取本人的有效集合，最多 50 条。固定项先占召回名额。其余条目与当前问题按每批最多 10 条请求嵌入，开启 Token 预算时逐批预留并按返回用量结算。每轮重新嵌入会产生费用。向量库只收到随机 UUID 与临时向量，查询限定本轮 ID，原文取自 Java。重排后复查画像，期间已失效的内容不注入。嵌入超预算、拥塞、查询失败时按原优先级回退。Java 权威读取失败仍返回 503。
 - 监控 `agent_memory_ranking` 的 ranked、busy、fallback 和 cleanup_failed。查询结束后按 ID 删除本轮向量。进程崩溃、网络中断或删除失败时可能残留不可被后续请求选中的向量。需限制集合访问、监控残留并按组织保留策略清理。该集合不存业务正文，也不与知识库共用。
-- 回退时先停传 DAG 的 chatId，关闭自动提取，清空 Qdrant 地址、密钥和嵌入别名并重启。短期历史与已确认偏好仍可使用。离线验收运行 `uv run pytest tests/test_memory_extensions.py tests/test_chat_memory.py`。本地实际向量测试需要设置 `MEMORY_TEST_QDRANT_PORT` 指向回环隔离实例，预建同名二维 Cosine 空集合。测试不依赖真实模型。
+- 回退时先停传 DAG 的 chatId，关闭自动提取，清空 Qdrant 地址、密钥和嵌入别名并重启。短期历史与已确认偏好仍可使用。离线验收运行 `uv run pytest tests/test_memory_extensions.py tests/test_chat_memory.py`。本地实际向量测试需要设置 `MEMORY_TEST_QDRANT_PORT` 指向回环隔离实例，可用空实例或同名二维 Cosine 空集合。测试不依赖真实模型。
 
 ### 模型网关熔断与降级
 

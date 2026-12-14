@@ -216,3 +216,22 @@ async def test_budget_denial_never_contacts_embedding_service(monkeypatch):
             assert await ranker.rank("query", ["one", "two"], context()) == ["one", "two"]
         finally:
             await ranker.close()
+
+
+def test_memory_defaults_and_explicit_rollback():
+    redis = dict(agent_session_store="redis", agent_session_redis_url="redis://localhost:6379")
+    config = settings(**redis, memory_profile_url="http://java")
+    assert config.memory_chat_enabled and config.memory_auto_extract_enabled
+    assert config.memory_embedding_model == "memory-embedding"
+    assert config.memory_qdrant_url == "http://localhost:6333"
+    short = settings(**redis, memory_profile_url="")
+    assert short.memory_chat_enabled and not short.memory_auto_extract_enabled
+    assert not short.memory_qdrant_url
+    off = settings(
+        **redis,
+        memory_profile_url="http://java",
+        memory_auto_extract_enabled=False,
+        memory_qdrant_url="",
+    )
+    assert not off.memory_auto_extract_enabled and not off.memory_qdrant_url
+    assert not settings(**redis, memory_chat_enabled=False).memory_chat_enabled

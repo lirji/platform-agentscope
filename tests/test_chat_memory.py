@@ -67,6 +67,8 @@ def redis_settings():
     return settings(
         memory_chat_enabled=True,
         memory_profile_url="http://java",
+        memory_auto_extract_enabled=False,
+        memory_qdrant_url="",
         agent_session_store="redis",
         agent_session_redis_url=SecretStr(url),
         agent_session_redis_namespace=uuid4().hex,

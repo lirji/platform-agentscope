@@ -89,6 +89,15 @@ class MemoryRanker:
         points = [{"id": i, "vector": vector} for i, vector in zip(ids, vectors[1:], strict=True)]
         try:
             write = await self.qdrant.put("points?wait=true", json={"points": points})
+            if write.status_code == 404:
+                # 空卷首次写入时按实际维度建集合。并发创建允许冲突, 绝不重建已有集合。
+                created = await self.qdrant.put(
+                    str(self.qdrant.base_url).rstrip("/"),
+                    json={"vectors": {"size": len(vectors[0]), "distance": "Cosine"}},
+                )
+                if created.status_code != 409:
+                    created.raise_for_status()
+                write = await self.qdrant.put("points?wait=true", json={"points": points})
             write.raise_for_status()
             reply = await self.qdrant.post(
                 "points/query",
