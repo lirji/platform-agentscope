@@ -181,7 +181,7 @@ def create_app(
             prompt=SYSTEM_PROMPT,
             model=app_settings.gateway_model,
             model_parameters={
-                "gatewayEndpoint": app_settings.gateway_base_url,
+                "gatewayEndpoint": app_settings.chat_base_url,
                 "temperature": app_settings.gateway_temperature,
                 "maxOutputTokens": min(
                     app_settings.agent_model_max_output_tokens,
@@ -198,7 +198,7 @@ def create_app(
     dag_limits = DagRunLimits(
         timeout_seconds=app_settings.agent_dag_timeout_seconds,
         max_model_calls=app_settings.agent_dag_max_model_calls,
-        max_reserved_tokens=app_settings.agent_dag_max_reserved_tokens,
+        max_reserved_tokens=app_settings.effective_dag_token_limit,
         max_evidence_chars=app_settings.agent_dag_max_evidence_chars,
     )
     capacity_url = app_settings.agent_dag_capacity_redis_url.get_secret_value()

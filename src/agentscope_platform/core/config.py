@@ -1,6 +1,8 @@
+from decimal import Decimal
 from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     Field,
@@ -13,6 +15,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agentscope_platform.core.model_circuit import ModelCircuit
+from agentscope_platform.core.nexus import NexusBindings
 from agentscope_platform.domain.mcp import McpToolBinding
 from agentscope_platform.domain.sibling import (
     ChainStepDefinition,
@@ -49,6 +52,9 @@ class Settings(BaseSettings):
     app_log_level: str = "INFO"
 
     gateway_base_url: str = "http://localhost:4000/v1"
+    nexus_base_url: str = ""
+    nexus_bindings: str = ""
+    nexus_max_output: int = Field(default=1024, ge=1, le=4096)
     gateway_api_key: SecretStr = SecretStr("")
     gateway_model: str = "chat-default"
     gateway_circuit_threshold: int = Field(default=0, ge=0, le=100)
@@ -88,6 +94,7 @@ class Settings(BaseSettings):
     agent_dag_timeout_seconds: float = Field(default=300, gt=0, le=3600)
     agent_dag_result_reuse_ttl_seconds: float = Field(default=30, ge=0, le=300)
     agent_dag_max_model_calls: int = Field(default=64, ge=1, le=1000)
+    agent_dag_max_estimated_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
     agent_dag_max_reserved_tokens: int = Field(default=240_000, ge=1, le=10_000_000)
     agent_dag_max_evidence_chars: int = Field(default=48_000, ge=1000, le=60_000)
     agent_dag_max_parallel_workers: int = Field(default=8, ge=1, le=32)
@@ -330,6 +337,29 @@ class Settings(BaseSettings):
                 self.async_task_dag_recovery_enabled = True
             if "agent_dag_optimization_enabled" not in self.model_fields_set:
                 self.agent_dag_optimization_enabled = True
+        if self.agent_dag_max_estimated_usd and (
+            not self.agent_dag_cost_rates_configured
+            or min(
+                self.agent_input_cost_usd_per_million_tokens,
+                self.agent_output_cost_usd_per_million_tokens,
+            )
+            <= 0
+            or self.effective_dag_token_limit < 1
+        ):
+            raise ValueError("DAG cost cap requires positive upper-bound rates and capacity")
+        target = urlsplit(self.nexus_base_url)
+        if self.nexus_bindings and (
+            target.scheme not in {"http", "https"}
+            or not target.hostname
+            or target.username is not None
+            or target.query
+            or target.fragment
+            or target.path not in {"/v1", "/v1/"}
+            or self.gateway_standby_model
+        ):
+            raise ValueError(
+                "Nexus requires an explicit gateway endpoint and no automatic failover"
+            )
         if self.gateway_standby_model and (
             not self.gateway_circuit_threshold or self.gateway_standby_model == self.gateway_model
         ):
@@ -662,9 +692,36 @@ class Settings(BaseSettings):
                 raise ValueError("TOKEN_BUDGET_BASE_URL must use http or https")
         return self
 
+    @cached_property
+    def nexus_projects(self) -> NexusBindings:
+        # 摘要和所有模型共享同一份实例快照, 禁止文件热替换造成任务中途改绑。
+        return NexusBindings(self.nexus_bindings)
+
+    @property
+    def nexus_routes(self) -> list[tuple[str, str, str]]:
+        return self.nexus_projects.routes()
+
+    @property
+    def effective_dag_token_limit(self) -> int:
+        # 使用允许模型的最高单价换算保守预留。沿用持久化 Token 计数, 恢复和重规划不重置。
+        if not self.agent_dag_max_estimated_usd:
+            return self.agent_dag_max_reserved_tokens
+        rate = max(
+            self.agent_input_cost_usd_per_million_tokens,
+            self.agent_output_cost_usd_per_million_tokens,
+        )
+        if rate <= 0:
+            return 0
+        cap = Decimal(str(self.agent_dag_max_estimated_usd)) * 1_000_000 / Decimal(str(rate))
+        return min(int(cap), self.agent_dag_max_reserved_tokens)
+
+    @property
+    def chat_base_url(self) -> str:
+        return self.nexus_base_url if self.nexus_bindings else self.gateway_base_url
+
     @property
     def agent_enabled(self) -> bool:
-        return bool(self.gateway_api_key.get_secret_value())
+        return bool(self.nexus_bindings or self.gateway_api_key.get_secret_value())
 
 
 @lru_cache

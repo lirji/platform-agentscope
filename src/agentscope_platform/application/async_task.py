@@ -460,6 +460,8 @@ def runtime_config_digest(settings: Settings) -> str:
             "gateway_standby_model",
         ):
             snapshot.pop(field)
+    if not settings.agent_dag_max_estimated_usd:
+        snapshot.pop("agent_dag_max_estimated_usd")
     governed = {
         key: value
         for key, value in snapshot.items()
@@ -468,6 +470,10 @@ def runtime_config_digest(settings: Settings) -> str:
         # 新增观测开关不改变执行语义, 也不能使升级前排队任务的摘要失配。
         and key not in {"agent_dag_diagnostics_enabled", "agent_dag_cost_rates_configured"}
     }
+    if settings.nexus_bindings:
+        governed["nexus_base_url"] = settings.nexus_base_url
+        governed["nexus_max_output"] = settings.nexus_max_output
+        governed["nexus_routes"] = settings.nexus_routes
     # 只在开放作用域时改变摘要, 避免旧任务恢复时意外获得新权限。
     if settings.memory_scopes_enabled:
         governed["memory_scopes_enabled"] = True

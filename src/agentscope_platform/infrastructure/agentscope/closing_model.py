@@ -9,11 +9,13 @@ from typing import Any, cast
 
 import httpx
 import openai
+from agentscope.credential import OpenAICredential
 from agentscope.message import Msg
 from agentscope.model import ChatResponse, FinishedReason, OpenAIChatModel
-from opentelemetry import metrics
+from opentelemetry import metrics, trace
 
 from agentscope_platform.core.model_circuit import ModelCircuit
+from agentscope_platform.core.nexus import NexusBindings
 from agentscope_platform.infrastructure.agentscope.dag_budget_model import dag_budgeted_call
 from agentscope_platform.infrastructure.agentscope.diagnostic_model import observed_model_call
 
@@ -29,6 +31,7 @@ _closers: ContextVar[list[Callable[[], Awaitable[None]]] | None] = ContextVar(
 class ClosingOpenAIChatModel(OpenAIChatModel):
     """逐调用保存资源, 同一模型并发时不共享连接/关闭回调."""
 
+    nexus: NexusBindings | None = None
     circuit: ModelCircuit | None = None
     diagnostic_input_rate: Decimal | None = None
     diagnostic_output_rate: Decimal | None = None
@@ -51,6 +54,27 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
         tool_choice: Any = None,
         **kwargs: Any,
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
+        if self.nexus is not None:
+            if any(
+                key in kwargs
+                for key in (
+                    "extra_headers",
+                    "extra_body",
+                    "max_tokens",
+                    "max_completion_tokens",
+                    "model",
+                )
+            ):
+                raise ValueError("Nexus routing and budget overrides are forbidden")
+            # 并行 DAG 和异步流均只持有本次调用的副本, 凭据和请求头不写入共享模型。
+            key, headers = self.nexus.resolve(self.model)
+            target = copy(self)
+            target.nexus = None
+            target.credential = OpenAICredential(
+                api_key=key, base_url=cast(OpenAICredential, self.credential).base_url
+            )
+            target.client_kwargs = {**(self.client_kwargs or {}), "default_headers": headers}
+            return await target(messages, tools=tools, tool_choice=tool_choice, **kwargs)
         circuit = self.circuit
         if circuit is None:
             return await self._invoke(messages, tools, tool_choice, **kwargs)
@@ -125,6 +149,30 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
         """预算准入之后管理 SDK 资源, 供中央预算适配器复用避免重复扣减。"""
         resources: list[Callable[[], Awaitable[None]]] = []
+        if (
+            self.client_kwargs
+            and "default_headers" in self.client_kwargs
+            and "http_client" not in self.client_kwargs
+        ):
+            # 每次调用独立所有权。先关闭流再关闭客户端, 避免事件循环结束后由 SDK 回收。
+            async def receipt(response: httpx.Response) -> None:
+                request_id = response.headers.get("X-Request-Id", "")
+                if len(request_id) == 36:
+                    trace.get_current_span().add_event(
+                        "nexus.inference",
+                        attributes={
+                            "nexus.request": request_id,
+                            "nexus.project": response.headers.get("X-Nexus-Project", ""),
+                            "nexus.revision": response.headers.get("X-Route-Revision", ""),
+                            "nexus.model": response.headers.get("X-Nexus-Model", "")[:128],
+                        },
+                    )
+
+            client = httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, event_hooks={"response": [receipt]}
+            )
+            self.client_kwargs["http_client"] = client
+            resources.append(client.aclose)
         token = _closers.set(resources)
 
         async def close() -> None:

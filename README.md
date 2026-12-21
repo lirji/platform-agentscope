@@ -1,5 +1,7 @@
 # agentscope-platform
 
+[Nexus 模型分流、任务预算和回退](docs/nexus.md)
+
 基于 AgentScope 2.0 的独立 Agent 编排项目，用绞杀者迁移方式逐步替换
 `langchain4j-platform/agent-service`。现有 Java 平台继续提供鉴权、知识检索、数据分析、
 业务流程、订单、异步任务、互操作和评测能力。

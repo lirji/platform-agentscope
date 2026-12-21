@@ -45,7 +45,10 @@ class HttpDependencyReadinessProbe:
             targets.append(
                 _HttpTarget(
                     "modelGateway",
-                    _origin_url(self._settings.gateway_base_url, "/health/liveliness"),
+                    _origin_url(
+                        self._settings.chat_base_url,
+                        "/ready" if self._settings.nexus_bindings else "/health/liveliness",
+                    ),
                     True,
                 )
             )

@@ -188,6 +188,7 @@ class AgentScopeDagQualityReviewer(DagQualityReviewer):
     def _build_model(self) -> OpenAIChatModel:
         return build_openai_chat_model(
             self._settings,
+            nexus_model="chat-judge",
             temperature=0,
             stream=False,
             max_tokens=self._settings.agent_planner_max_tokens,

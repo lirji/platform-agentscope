@@ -105,6 +105,7 @@ class AgentScopeAnalyticsSqlPlanner(AnalyticsSqlPlanner):
     def _build_model(self) -> OpenAIChatModel:
         return build_openai_chat_model(
             self._settings,
+            nexus_model="chat-reasoning",
             temperature=0,
             stream=False,
             max_tokens=min(self._settings.agent_planner_max_tokens, 2_048),

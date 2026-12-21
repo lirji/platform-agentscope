@@ -96,7 +96,7 @@ class AgentScopeRunner(AgentRunner):
             prompt=SYSTEM_PROMPT,
             model=settings.gateway_model,
             model_parameters={
-                "gatewayEndpoint": settings.gateway_base_url,
+                "gatewayEndpoint": settings.chat_base_url,
                 **(
                     {
                         "standby": settings.gateway_standby_model,

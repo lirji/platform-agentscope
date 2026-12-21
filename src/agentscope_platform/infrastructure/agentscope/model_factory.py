@@ -12,15 +12,22 @@ def build_openai_chat_model(
     settings: Settings,
     *,
     temperature: float,
+    nexus_model: str | None = None,
     stream: bool,
     max_tokens: int | None = None,
     max_retries: int = 3,
     timeout_seconds: float | None = None,
     parallel_tool_calls: bool = True,
 ) -> OpenAIChatModel:
+    if settings.nexus_bindings:
+        max_retries = 0
+        max_tokens = min(max_tokens or settings.nexus_max_output, settings.nexus_max_output)
+        timeout_seconds = min(timeout_seconds or 30, 30)
     credential = OpenAICredential(
-        api_key=SecretStr(settings.gateway_api_key.get_secret_value()),
-        base_url=settings.gateway_base_url,
+        api_key=SecretStr("dynamic-project-key")
+        if settings.nexus_bindings
+        else SecretStr(settings.gateway_api_key.get_secret_value()),
+        base_url=settings.chat_base_url,
     )
     from agentscope_platform.infrastructure.agentscope.budget_model import BudgetedOpenAIChatModel
 
@@ -42,7 +49,8 @@ def build_openai_chat_model(
             settings.gateway_circuit_timeout_seconds,
         )
     if (
-        settings.token_budget_enabled
+        settings.nexus_bindings
+        or settings.token_budget_enabled
         or settings.agent_dag_optimization_enabled
         or settings.gateway_circuit_threshold
         or settings.memory_auto_extract_enabled
@@ -51,7 +59,9 @@ def build_openai_chat_model(
         client_options["max_retries"] = 0
     model = model_type(
         credential=credential,
-        model=settings.gateway_model,
+        model=(nexus_model or settings.gateway_model)
+        if settings.nexus_bindings
+        else settings.gateway_model,
         parameters=OpenAIChatModel.Parameters(
             temperature=temperature,
             max_tokens=max_tokens,
@@ -61,6 +71,8 @@ def build_openai_chat_model(
         max_retries=max_retries,
         client_kwargs=client_options or None,
     )
+    if settings.nexus_bindings:
+        model.nexus = settings.nexus_projects
     if settings.gateway_circuit_threshold:
         model.circuit = settings.model_circuit
     if isinstance(model, BudgetedOpenAIChatModel):
