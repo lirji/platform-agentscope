@@ -23,3 +23,7 @@ DAG 优化开启时将 AGENT_MODEL_MAX_RETRIES、AGENT_PLANNER_MAX_RETRIES 设�
 ## 验证与回退
 
 运行 uv run pytest tests/test_nexus.py 做离线校验。三个仓库同时在本地时从 Ai-Infra 运行 scripts/test-business，脚本限定随机回环端口，用合成订单测试同步、流式及工具调用。真实端点先在隔离项目验证只读任务。回退时停止新任务进入候选实例，处理存量后恢复原配置，移除 NEXUS_BINDINGS 与 NEXUS_BASE_URL，保留账本。
+
+## 固定 GPT 型号
+
+与 Java 的 GPT 联动配置一起使用时设置 NEXUS_PINNED_MODEL=gpt-4.1，并保持 NEXUS_BINDINGS 及 NEXUS_BASE_URL 有效。规划、评审与执行沿用各自的逻辑别名解析项目和密钥，请求体的 model 固定为 gpt-4.1。显式型号必须与网关实际发布一致。不同型号的任务摘要不通用，变更前排空旧任务。留空时保留原有按项目路由行为。

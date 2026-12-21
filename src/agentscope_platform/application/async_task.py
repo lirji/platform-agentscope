@@ -474,6 +474,8 @@ def runtime_config_digest(settings: Settings) -> str:
         governed["nexus_base_url"] = settings.nexus_base_url
         governed["nexus_max_output"] = settings.nexus_max_output
         governed["nexus_routes"] = settings.nexus_routes
+        if settings.nexus_pinned_model:
+            governed["nexus_pinned_model"] = settings.nexus_pinned_model
     # 只在开放作用域时改变摘要, 避免旧任务恢复时意外获得新权限。
     if settings.memory_scopes_enabled:
         governed["memory_scopes_enabled"] = True

@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     gateway_base_url: str = "http://localhost:4000/v1"
     nexus_base_url: str = ""
     nexus_bindings: str = ""
+    nexus_pinned_model: Literal["", "gpt-4.1", "gpt-4.1-mini"] = ""
     nexus_max_output: int = Field(default=1024, ge=1, le=4096)
     gateway_api_key: SecretStr = SecretStr("")
     gateway_model: str = "chat-default"
@@ -347,6 +348,8 @@ class Settings(BaseSettings):
             or self.effective_dag_token_limit < 1
         ):
             raise ValueError("DAG cost cap requires positive upper-bound rates and capacity")
+        if self.nexus_pinned_model and not self.nexus_bindings:
+            raise ValueError("Nexus model pin requires project bindings")
         target = urlsplit(self.nexus_base_url)
         if self.nexus_bindings and (
             target.scheme not in {"http", "https"}

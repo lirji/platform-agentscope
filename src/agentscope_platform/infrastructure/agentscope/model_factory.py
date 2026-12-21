@@ -57,9 +57,11 @@ def build_openai_chat_model(
     ):
         # AgentScope 和 OpenAI 客户端各有重试机制。一次预留只允许一次供应商请求。
         client_options["max_retries"] = 0
+    # 配置固定 GPT 时仍用阶段别名选择项目, 保持规划、评审和执行费用隔离。
+    stage_alias = nexus_model or settings.gateway_model
     model = model_type(
         credential=credential,
-        model=(nexus_model or settings.gateway_model)
+        model=(settings.nexus_pinned_model or stage_alias)
         if settings.nexus_bindings
         else settings.gateway_model,
         parameters=OpenAIChatModel.Parameters(
@@ -73,6 +75,7 @@ def build_openai_chat_model(
     )
     if settings.nexus_bindings:
         model.nexus = settings.nexus_projects
+        model.nexus_alias = stage_alias
     if settings.gateway_circuit_threshold:
         model.circuit = settings.model_circuit
     if isinstance(model, BudgetedOpenAIChatModel):

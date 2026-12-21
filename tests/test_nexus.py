@@ -153,3 +153,58 @@ def test_project_snapshot_tracks_model_and_digest_together(tmp_path):
     path.write_text("demo\t2\tsecond\n")
     with run_context(RunContext(TenantIdentity("demo", "u"), None, "t")):
         assert settings.nexus_projects.resolve("chat-default")[1]["X-Expected-Project"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_pinned_gpt_preserves_project_scope(tmp_path):
+    import json
+
+    from agentscope_platform.application.async_task import runtime_config_digest
+
+    file = tmp_path / "stages"
+    aliases = ("chat-default", "chat-reasoning", "chat-judge")
+    file.write_text("".join(f"demo\t{i}\tkey-{i}\t{alias}\n" for i, alias in enumerate(aliases, 1)))
+    settings = Settings(
+        _env_file=None,
+        nexus_bindings=str(file),
+        nexus_base_url="http://127.0.0.1:19120/v1",
+        nexus_pinned_model="gpt-4.1",
+    )
+    with pytest.raises(ValueError, match="requires project bindings"):
+        Settings(_env_file=None, nexus_pinned_model="gpt-4.1")
+    assert runtime_config_digest(settings) != runtime_config_digest(
+        settings.model_copy(update={"nexus_pinned_model": "gpt-4.1-mini"})
+    )
+    sent = []
+
+    async def respond(request):
+        model = json.loads(request.content)["model"]
+        sent.append(
+            (model, request.headers["X-Expected-Project"], request.headers["Authorization"])
+        )
+        return httpx.Response(
+            200,
+            json={
+                "id": "response",
+                "model": model,
+                "created": 0,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "OK"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        for alias in (None, *aliases[1:]):
+            model = build_openai_chat_model(
+                settings, temperature=0, stream=False, nexus_model=alias
+            )
+            model.client_kwargs["http_client"] = client
+            await call(model, "demo")
+    assert sent == [("gpt-4.1", str(i), f"Bearer key-{i}") for i in range(1, 4)]

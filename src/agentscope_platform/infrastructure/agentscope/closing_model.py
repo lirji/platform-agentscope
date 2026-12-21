@@ -32,6 +32,7 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
     """逐调用保存资源, 同一模型并发时不共享连接/关闭回调."""
 
     nexus: NexusBindings | None = None
+    nexus_alias: str | None = None
     circuit: ModelCircuit | None = None
     diagnostic_input_rate: Decimal | None = None
     diagnostic_output_rate: Decimal | None = None
@@ -67,7 +68,7 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
             ):
                 raise ValueError("Nexus routing and budget overrides are forbidden")
             # 并行 DAG 和异步流均只持有本次调用的副本, 凭据和请求头不写入共享模型。
-            key, headers = self.nexus.resolve(self.model)
+            key, headers = self.nexus.resolve(self.nexus_alias or self.model)
             target = copy(self)
             target.nexus = None
             target.credential = OpenAICredential(
