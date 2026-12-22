@@ -135,3 +135,21 @@ def test_tool_outcome_is_from_event_not_text_and_errors_cannot_be_success() -> N
         None,
     ]
     assert "hidden" not in str(steps)
+
+
+def test_resume_keeps_only_this_checkpoints_loop_window() -> None:
+    active = TrajectoryCollector()
+    for n in ("101", "102", "101"):
+        for event in tool_events(
+            str(len(active.steps())), "order_query", '{"id":"' + n + '"}', "ok"
+        ):
+            active.consume(event)  # type: ignore[arg-type]
+    for history, window, expected in (
+        (active.steps(), 4, True),
+        ((), 4, False),
+        (active.steps(), 3, False),
+    ):
+        resumed = TrajectoryCollector(loop_window=window, initial_steps=history)
+        for event in tool_events("next", "order_query", '{"id":"101"}', "ok")[:3]:
+            resumed.consume(event)  # type: ignore[arg-type]
+        assert resumed.repeated_action(3) is expected

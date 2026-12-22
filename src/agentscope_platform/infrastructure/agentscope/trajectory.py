@@ -48,7 +48,11 @@ class TrajectoryCollector:
         self._completed: list[tuple[int, AgentStep]] = [
             (index, step) for index, step in enumerate(initial_steps)
         ]
-        self._signatures: deque[str] = deque(maxlen=max(1, loop_window))
+        # 沿用当前身份检查点的末尾窗口 避免暂停绕过循环上限。
+        self._signatures: deque[tuple[str, str]] = deque(
+            ((step.action, step.action_input) for step in initial_steps[-max(1, loop_window) :]),
+            maxlen=max(1, loop_window),
+        )
         self._text_blocks: dict[str, str] = {}
         self._next_order = len(initial_steps)
         self._versions = versions
@@ -70,9 +74,7 @@ class TrajectoryCollector:
         elif isinstance(event, ToolCallEndEvent):
             pending = self._pending.get(event.tool_call_id)
             if pending is not None:
-                self._signatures.append(
-                    f"{pending.name}|{_legacy_action_input(pending.input_json)}"
-                )
+                self._signatures.append((pending.name, _legacy_action_input(pending.input_json)))
         elif isinstance(event, ToolResultStartEvent):
             if event.tool_call_id not in self._pending:
                 self._pending[event.tool_call_id] = _PendingTool(
