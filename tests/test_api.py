@@ -1028,10 +1028,13 @@ def test_unoptimized_dag_cannot_drop_explicit_condition() -> None:
     client = TestClient(create_app(settings(), FakeRunner()))
     response = client.post(
         "/agent/dag/run",
-        json={"goal": "test", "tasks": [
-            {"id": "a", "description": "query"},
-            {"id": "b", "description": "branch", "dependsOn": ["a"], "whenOutcome": "NO_DATA"},
-        ]},
+        json={
+            "goal": "test",
+            "tasks": [
+                {"id": "a", "description": "query"},
+                {"id": "b", "description": "branch", "dependsOn": ["a"], "whenOutcome": "NO_DATA"},
+            ],
+        },
         headers={"X-Internal-Token": internal_token()},
     )
     assert response.status_code == 400
