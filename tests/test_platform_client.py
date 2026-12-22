@@ -203,3 +203,27 @@ async def test_workflow_instance_404_is_normalized() -> None:
     )
 
     assert await client.get_workflow_instance("missing", context()) is None
+
+
+async def test_order_span_binds_redacted_scope_and_rejects_other_trace(tmp_path):
+    from hashlib import sha256
+
+    def handler(request):
+        return httpx.Response(
+            404,
+            headers={
+                "X-Trace-Id": "trace-123" if request.url.path.endswith("private") else "wrong",
+                "Server-Timing": "order-store;dur=0.123",
+            },
+        )
+
+    client = PlatformClient(Settings(nexus_event_dir=str(tmp_path)), httpx.MockTransport(handler))
+    assert await client.get_order("private", context()) is None
+    assert await client.get_order("invalid", context()) is None
+    rows = [json.loads(file.read_text()) for file in tmp_path.glob("*.span")]
+    assert len(rows) == 2
+    assert sorted(row.get("storeUs", 0) for row in rows) == [0, 123]
+    assert all(row["run"] == sha256(b"trace-123").hexdigest() for row in rows)
+    assert not any(
+        key in str(rows) for key in ("alice", "acme", "trace-123", "private", "signed-internal")
+    )

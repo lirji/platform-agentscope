@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from opentelemetry import trace
 from pydantic import BaseModel
 
 from agentscope_platform.application.chat_memory import MemoryUnavailable, Profile, Proposal, Usage
@@ -31,6 +32,7 @@ from agentscope_platform.infrastructure.http.resilience import (
     DependencyGuardRegistry,
     httpx_limits,
 )
+from agentscope_platform.infrastructure.http.tool_span import record_order
 
 
 class PlatformServiceError(RuntimeError):
@@ -418,25 +420,38 @@ class PlatformClient:
         if context.internal_token:
             headers[self._settings.internal_jwt_header] = context.internal_token
 
-        try:
-            response = await self._guards.for_dependency(service).execute(
-                lambda: self._client.request(
-                    method,
-                    url,
-                    json=payload,
-                    headers=headers,
-                ),
-                timeout_seconds=self._settings.http_read_timeout_seconds,
-                response_failed=lambda item: item.status_code >= 500,
-            )
-        except DependencyCallRejected as exc:
-            raise PlatformServiceError(
-                service,
-                None,
-                f"{service} unavailable ({exc.reason})",
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise PlatformServiceError(service, None, f"{service} unavailable") from exc
+        # 工具名只取内部固定服务枚举。异常文本可能包含完整 URL, 禁止自动记录。
+        with trace.get_tracer(__name__).start_as_current_span(
+            "tool." + service, record_exception=False, set_status_on_exception=False
+        ) as span:
+            start, clock = time.time_ns() // 1_000_000, time.monotonic_ns()
+            response = None
+            try:
+                response = await self._guards.for_dependency(service).execute(
+                    lambda: self._client.request(
+                        method,
+                        url,
+                        json=payload,
+                        headers=headers,
+                    ),
+                    timeout_seconds=self._settings.http_read_timeout_seconds,
+                    response_failed=lambda item: item.status_code >= 500,
+                )
+            except DependencyCallRejected as exc:
+                raise PlatformServiceError(
+                    service,
+                    None,
+                    f"{service} unavailable ({exc.reason})",
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise PlatformServiceError(service, None, f"{service} unavailable") from exc
+            finally:
+                if response is None or response.is_error:
+                    span.set_status(trace.StatusCode.ERROR)
+                if service == "order-service":
+                    await record_order(
+                        self._settings.nexus_event_dir, context, response, start, clock
+                    )
 
         if response.is_error:
             raise PlatformServiceError(

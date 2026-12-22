@@ -113,3 +113,9 @@
 ## 恢复 Prompt
 
 请读取 CODEX_PROGRESS.md 和 docs/assessments/project-business-assessment-20261014.md，先检查 Git 状态，从未完成的文档验证或 Git 交付继续。此次只记录评估，不修改产品代码、不重新部署。既有私有配置、部署状态和历史工作树保留。
+
+## 2026-12-22 工具条件与调用追踪
+
+显式 DAG 任务支持 whenOutcome，值为 SUCCESS 或 NO_DATA。仅在优化模式下接受，必须有一个前置任务。工具结果缺失、冲突和上游失败保持 SKIPPED，未选中分支及其后继标为 BYPASSED。条件图禁用自动重规划。旧 Java 入口拒绝条件请求。对照样例和跨租户测试见 tests/test_dag_conditions.py，接口验证见 tests/test_api.py。客户端回退前先停止提交条件图并排空队列，防止旧执行器忽略分支约束。
+
+HTTP 工具记录 OpenTelemetry 调用。设置 NEXUS_EVENT_DIR 后订单工具另写脱敏 .span 文件，按与模型回执相同的作用域和请求标识关联，数据库读取时间仅接受当前追踪返回的 Server-Timing。回退时先停用依赖工具回执的新版评测，保留既有 .span 与用量文件。测试使用合成订单，无真实扣费。

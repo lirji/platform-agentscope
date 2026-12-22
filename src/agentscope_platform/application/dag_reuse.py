@@ -34,9 +34,13 @@ class DagResultReuse:
         task_id: str,
         description: str,
         dependencies: list[tuple[str, str]],
+        condition: str | None = None,
     ) -> str:
         """依赖使用执行版本而非仅输出文本, 上游重跑后下游必须重新计算。"""
-        value = json.dumps([goal, task_id, description, dependencies], ensure_ascii=False)
+        value = json.dumps(
+            [goal, task_id, description, dependencies] + ([condition] if condition else []),
+            ensure_ascii=False,
+        )
         return hashlib.sha256(value.encode()).hexdigest()
 
     def get(self, task_id: str, fingerprint: str) -> tuple[AgentDagTaskResult, str] | None:

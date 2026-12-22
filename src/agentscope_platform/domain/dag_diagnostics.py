@@ -36,6 +36,7 @@ class DagDiagnosticReason(StrEnum):
     CHECKPOINT_INCOMPLETE = "checkpoint_incomplete"
     CHECKPOINT_NOT_REUSABLE = "checkpoint_not_reusable"
     CHECKPOINT_INPUT_CHANGED = "checkpoint_input_changed"
+    BRANCH_BYPASSED = "branch_bypassed"
     UPSTREAM_FAILED = "upstream_failed"
 
 

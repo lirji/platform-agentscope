@@ -17,7 +17,7 @@
     "boundaries/dag-checkpoint-request.schema.json": "sha256:ba377374bf7c3a8b231ec7076c629063e0ff000df9605e11a97357bbc9b580a5",
     "boundaries/dag-checkpoint.schema.json": "sha256:172e9e9f77c31a41fe61708a5190ff28f9098566f03d3e63ac05973a49471614",
     "boundaries/dag-diagnostic-model.schema.json": "sha256:1c1219dce173c9d0faf2e73586021ab8d4506b3409cce6bb7237f4a4d6d2b389",
-    "boundaries/dag-diagnostic-operation.schema.json": "sha256:6d56373ec4eb48e38af8233e7a197a28eab165167af366442db319b181e2e063",
+    "boundaries/dag-diagnostic-operation.schema.json": "sha256:97fed06d13ed250f9ba471967b39a2cc06b5c9bce5d96eef42767970fce75474",
     "boundaries/dag-diagnostic-summary.schema.json": "sha256:3df8a232229e14d43d8f9c889915efd3f5fb2e3cf4a777fcc04eddcb9962a3cf",
     "boundaries/downstream-service-token-claims.schema.json": "sha256:4e3416a5b67df8f68fa9a1358b3145e86d1f5f08f13686ea2c3de2cd00e1b1da",
     "boundaries/mcp-tool-binding.schema.json": "sha256:3c796ce355cbba866cb8ad8e0456cd6c505c9ada6500cc737418cc5a6c14e67c",
@@ -37,8 +37,8 @@
     "evaluation/shadow-report.schema.json": "sha256:082874c36b8684480d4fba1a0038da01cbf8bb6c75e2c0d4e713093588d73022",
     "legacy/agent-async-task.schema.json": "sha256:990108eb55afda489feb953ebb327b1006f2afe560bb9c69b6a1fe9aa78ce8de",
     "legacy/agent-dag-run-reply.schema.json": "sha256:e7989ddb50ef48e6fe2eaeaa9c368e46a4838d7916caae2ae4c62bb9794447cb",
-    "legacy/agent-dag-run-request.schema.json": "sha256:d2bb226b44d51bbf4d662f61e12233c530a1fc78764d0f42725d0f884702f040",
-    "legacy/agent-dag-task.schema.json": "sha256:ae6ebb1271543355b6ceca94c1ebd776c8444ab33836000ec4012532eb3c8afd",
+    "legacy/agent-dag-run-request.schema.json": "sha256:ea2e297949f6a1ddee53cc00bcf307f58250d6ec3a3f5efe3a186788139d16a3",
+    "legacy/agent-dag-task.schema.json": "sha256:ca943120d919fd7fbd0eb0c8f7fff96a74bba31c7a1327a8fb37761f79af446f",
     "legacy/agent-plan-run-request.schema.json": "sha256:b1d297cea1c737963801fab79218a8eae109a3c5772922eeca355fbaf96f2c49",
     "legacy/agent-run-reply.schema.json": "sha256:d241af36454b0d45d30c7c161c4ff49086caaf5c821fae0e8103b7ef8915806c",
     "legacy/agent-run-request.schema.json": "sha256:23ed986d5bbc653010393e510e9e99438455c17bd0a9c57431e9c720071d0fab",
@@ -51,7 +51,7 @@
     "legacy/reflexion-request.schema.json": "sha256:bb1151a837cfacff71cf9689c8eb6b21beb465f890edd31e8bf852fd87970383",
     "legacy/vote-reply.schema.json": "sha256:03f3d18369d33536190b0b620092e8ab522936f6502edc0634f048aa28ed1d1f",
     "legacy/vote-request.schema.json": "sha256:5966278b9e793c3a37c056aac9cced552d3ec862b387dfbebdb50642b62e5cb7",
-    "openapi.json": "sha256:af7836754a3756350db9ba38fa0ed8de9e8b686ac98c85fedeb16953963327a4"
+    "openapi.json": "sha256:eb51649f20b1a01f81a61a76d5107f86dcc7410177f208c2edb33ad79bae9ffd"
   },
   "schema_version": "1"
 }

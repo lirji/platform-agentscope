@@ -72,6 +72,7 @@ class _NormalizedTask:
     id: str
     description: str
     depends_on: tuple[str, ...]
+    when_outcome: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +204,9 @@ class AgentDagApplicationService:
 
         attempts: list[AgentDagAttempt] = []
         accepted = False
-        max_replans = max(0, self._review_policy.max_replans)
+        # 模型生成的新图没有用户显式分支约束, 不能通过重规划绕过。
+        conditional = any(task.when_outcome for task in tasks)
+        max_replans = 0 if conditional else max(0, self._review_policy.max_replans)
         for attempt_number in range(1, max_replans + 2):
 
             async def critique_current(current: _DagExecution = execution) -> AgentDagCritique:
@@ -413,7 +416,9 @@ class AgentDagApplicationService:
             synthesis_execution = AgentExecution(
                 final_answer=answer,
                 stop_reason=(
-                    "DONE" if all(r.result.stop_reason == "DONE" for r in results) else "PARTIAL"
+                    "DONE"
+                    if all(r.result.stop_reason in {"DONE", "BYPASSED"} for r in results)
+                    else "PARTIAL"
                 ),
             )
         else:
@@ -457,6 +462,7 @@ class AgentDagApplicationService:
                 task.id,
                 task.description,
                 [(d, versions[d]) for d in task.depends_on],
+                task.when_outcome,
             )
             cached = reuse.get(task_id, fingerprint) if reuse is not None else None
             operation = current_operation()
@@ -607,7 +613,11 @@ class AgentDagApplicationService:
             raise RuntimeError("DAG reviewer is unavailable")
         answer = execution.synthesis.final_answer
         if self._optimized:
-            failed = [r.task_id for r in execution.results if r.result.stop_reason != "DONE"]
+            failed = [
+                r.task_id
+                for r in execution.results
+                if r.result.stop_reason not in {"DONE", "BYPASSED"}
+            ]
             if failed or execution.synthesis.stop_reason != "DONE":
                 # 确定性门禁先于模型评分, 失败不能靠表达流畅获得高分。
                 return AgentDagCritique(
@@ -727,23 +737,20 @@ class AgentDagApplicationService:
         level_index: int = 1,
     ) -> AgentDagTaskResult:
         operation = current_operation()
-        if self._optimized and any(
-            upstream_results[dependency].result.stop_reason != "DONE"
-            for dependency in task.depends_on
-        ):
-            if operation is not None:
-                operation.reason = "upstream_failed"
-            # 不把失败时的残余文本作为下游证据, 跳过可沿依赖传递。
-            return AgentDagTaskResult(
-                taskId=task.id,
-                description=task.description,
-                dependsOn=list(task.depends_on),
-                result=to_agent_reply(
-                    task.description,
-                    AgentExecution("Required upstream task did not succeed.", "SKIPPED"),
-                    context,
-                ),
-            )
+        if self._optimized:
+            parents = [upstream_results[d].result for d in task.depends_on]
+            skipped = self._branch_status(task, parents)
+            if skipped:
+                if operation is not None:
+                    operation.reason = (
+                        "branch_bypassed" if skipped == "BYPASSED" else "upstream_failed"
+                    )
+                return AgentDagTaskResult(
+                    taskId=task.id,
+                    description=task.description,
+                    dependsOn=list(task.depends_on),
+                    result=to_agent_reply(task.description, AgentExecution("", skipped), context),
+                )
         worker_goal = self._worker_goal(goal, task, upstream_results)
         if self._optimized:
             worker_goal = (
@@ -816,6 +823,20 @@ class AgentDagApplicationService:
         if progress is not None:
             await progress.emit(event, data)
 
+    @staticmethod
+    def _branch_status(task: _NormalizedTask, parents: list[AgentRunReply]) -> str | None:
+        """业务分支只认同次运行中的工具枚举, 缺失、冲突和失败均不能当成无数据。"""
+        if any(p.stop_reason not in {"DONE", "BYPASSED"} for p in parents):
+            return "SKIPPED"
+        if any(p.stop_reason == "BYPASSED" for p in parents):
+            return "BYPASSED"
+        if not task.when_outcome:
+            return None
+        outcomes = {s.business_outcome for s in parents[0].steps if s.action}
+        if outcomes not in ({ToolOutcome.SUCCESS}, {ToolOutcome.NO_DATA}):
+            return "SKIPPED"
+        return None if task.when_outcome in outcomes else "BYPASSED"
+
     def _validate_and_normalize(
         self,
         tasks: list[AgentDagTask] | None,
@@ -836,12 +857,17 @@ class AgentDagApplicationService:
                 raise DagValidationError("task description is required")
             if task_id in ids:
                 raise DagValidationError(f"duplicate task id: {task_id}")
+            if task.when_outcome and (not self._optimized or len(task.depends_on or []) != 1):
+                raise DagValidationError(
+                    "condition requires optimized DAG and exactly one dependency"
+                )
             ids.add(task_id)
             normalized.append(
                 _NormalizedTask(
                     id=task_id,
                     description=description,
                     depends_on=tuple(task.depends_on or ()),
+                    when_outcome=task.when_outcome,
                 )
             )
         if self._optimized:

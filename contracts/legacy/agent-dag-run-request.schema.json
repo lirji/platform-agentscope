@@ -41,6 +41,22 @@
           ],
           "default": null,
           "title": "Id"
+        },
+        "whenOutcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "SUCCESS",
+                "NO_DATA"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Whenoutcome"
         }
       },
       "title": "AgentDagTask",

@@ -15,6 +15,7 @@
         "checkpoint_incomplete",
         "checkpoint_not_reusable",
         "checkpoint_input_changed",
+        "branch_bypassed",
         "upstream_failed"
       ],
       "title": "DagDiagnosticReason",

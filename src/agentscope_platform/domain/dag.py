@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -8,6 +9,9 @@ from agentscope_platform.domain.agent import AgentRunReply
 class AgentDagTask(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
+    when_outcome: Literal["SUCCESS", "NO_DATA"] | None = Field(
+        default=None, alias="whenOutcome", exclude_if=lambda value: value is None
+    )
     id: str | None = None
     description: str | None = None
     depends_on: list[str] | None = Field(default=None, alias="dependsOn")

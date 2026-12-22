@@ -66,6 +66,7 @@ class DagDiagnosticsObserver:
                     "ERROR",
                     "CANCELLED",
                     "SKIPPED",
+                    "BYPASSED",
                     "PARTIAL",
                     "TIMEOUT",
                     "MAX_STEPS",
