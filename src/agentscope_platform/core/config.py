@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     app_log_level: str = "INFO"
 
     gateway_base_url: str = "http://localhost:4000/v1"
+    nexus_event_dir: str = ""
     nexus_base_url: str = ""
     nexus_bindings: str = ""
     nexus_pinned_model: Literal["", "gpt-4.1", "gpt-4.1-mini"] = ""

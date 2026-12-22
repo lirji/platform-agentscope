@@ -27,3 +27,9 @@ DAG 优化开启时将 AGENT_MODEL_MAX_RETRIES、AGENT_PLANNER_MAX_RETRIES 设�
 ## 固定 GPT 型号
 
 与 Java 的 GPT 联动配置一起使用时设置 NEXUS_PINNED_MODEL=gpt-4.1，并保持 NEXUS_BINDINGS 及 NEXUS_BASE_URL 有效。规划、评审与执行沿用各自的逻辑别名解析项目和密钥，请求体的 model 固定为 gpt-4.1。显式型号必须与网关实际发布一致。不同型号的任务摘要不通用，变更前排空旧任务。留空时保留原有按项目路由行为。
+
+## 推理回执与失联查单
+
+启用 Nexus 后，连接失败、服务端错误或流中断时，客户端用原项目凭据与本次幂等键只读查单一次。网关确认成功且输入输出量完整时，通过原预算预留结算，仍向调用方抛出原错误。回执不能复原丢失的业务回答。取消、账单未知、权限或结算失败均需核对原预留。不要重跑有副作用的工具。
+
+设置 NEXUS_EVENT_DIR 为预建的受限可写目录后，每次请求在出站前落一份事件，随后原子替换。启动实例各自挂载私有持久目录，按 UTC 日和任务范围归档，限制保留期。事件含租户和用户等字段的 SHA-256 指纹、操作号、阶段、请求号和 Token，仍须按敏感数据管理。未配置时不写文件。用 Ai-Infra 的 scripts/business_ledger.py 核对同范围账单，HOLD 时先排查原操作。可通过 uv run pytest tests/test_budget_model.py tests/test_nexus.py 验证。

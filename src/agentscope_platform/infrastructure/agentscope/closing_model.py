@@ -18,6 +18,7 @@ from agentscope_platform.core.model_circuit import ModelCircuit
 from agentscope_platform.core.nexus import NexusBindings
 from agentscope_platform.infrastructure.agentscope.dag_budget_model import dag_budgeted_call
 from agentscope_platform.infrastructure.agentscope.diagnostic_model import observed_model_call
+from agentscope_platform.infrastructure.agentscope.nexus_call import NexusCall
 
 _events = metrics.get_meter("agentscope_platform.model").create_counter(
     "agent_model_circuit_events"
@@ -33,6 +34,8 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
 
     nexus: NexusBindings | None = None
     nexus_alias: str | None = None
+    nexus_event_dir: str = ""
+    nexus_call: NexusCall | None = None
     circuit: ModelCircuit | None = None
     diagnostic_input_rate: Decimal | None = None
     diagnostic_output_rate: Decimal | None = None
@@ -75,7 +78,32 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
                 api_key=key, base_url=cast(OpenAICredential, self.credential).base_url
             )
             target.client_kwargs = {**(self.client_kwargs or {}), "default_headers": headers}
-            return await target(messages, tools=tools, tool_choice=tool_choice, **kwargs)
+            call = NexusCall(self.nexus_event_dir, self.nexus_alias or self.model, headers)
+            target.nexus_call = call
+            base = str(cast(OpenAICredential, self.credential).base_url)
+            supplied = (self.client_kwargs or {}).get("http_client")
+            try:
+                response = await target(messages, tools=tools, tool_choice=tool_choice, **kwargs)
+            except Exception as error:
+                await call.recover(base, key, error, supplied)
+                raise
+            if isinstance(response, ChatResponse):
+                await call.received(response)
+                return response
+
+            async def observed() -> AsyncGenerator[ChatResponse, None]:
+                try:
+                    async for chunk in response:
+                        if chunk.is_last:
+                            await call.received(chunk)
+                        yield chunk
+                except Exception as error:
+                    await call.recover(base, key, error, supplied)
+                    raise
+                finally:
+                    await response.aclose()
+
+            return observed()
         circuit = self.circuit
         if circuit is None:
             return await self._invoke(messages, tools, tool_choice, **kwargs)
@@ -157,6 +185,8 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
         ):
             # 每次调用独立所有权。先关闭流再关闭客户端, 避免事件循环结束后由 SDK 回收。
             async def receipt(response: httpx.Response) -> None:
+                if self.nexus_call:
+                    self.nexus_call.record_headers(response.headers)
                 request_id = response.headers.get("X-Request-Id", "")
                 if len(request_id) == 36:
                     trace.get_current_span().add_event(
@@ -186,6 +216,8 @@ class ClosingOpenAIChatModel(OpenAIChatModel):
                     await close()
 
         try:
+            if self.nexus_call:
+                await self.nexus_call.start()
             result = await observed_model_call(
                 super().__call__,
                 model=self.model,

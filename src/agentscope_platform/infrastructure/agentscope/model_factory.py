@@ -74,6 +74,7 @@ def build_openai_chat_model(
         client_kwargs=client_options or None,
     )
     if settings.nexus_bindings:
+        model.nexus_event_dir = settings.nexus_event_dir
         model.nexus = settings.nexus_projects
         model.nexus_alias = stage_alias
     if settings.gateway_circuit_threshold:

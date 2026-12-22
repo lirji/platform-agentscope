@@ -23,6 +23,7 @@ from agentscope_platform.domain.metering import (
 )
 from agentscope_platform.infrastructure.agentscope.closing_model import ClosingOpenAIChatModel
 from agentscope_platform.infrastructure.agentscope.dag_budget_model import dag_budgeted_call
+from agentscope_platform.infrastructure.agentscope.nexus_call import NexusCall
 
 
 class ModelBudgetError(RuntimeError):
@@ -158,6 +159,7 @@ async def budgeted_call(
     messages: list[Msg],
     *,
     output_limit: int,
+    recovery: NexusCall | None = None,
     **kwargs: Any,
 ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
     """未知 usage 或取消保持预留; 闭合流式生成器会传递给底层以停止候选连接。"""
@@ -191,6 +193,12 @@ async def budgeted_call(
         reservation = await authority.reserve(context, overhead + fallback)
         kwargs["max_completion_tokens"] = fallback
         _decisions.add(1, {"decision": "reduced"})
+    if recovery:
+
+        async def settle_receipt(actual: int) -> None:
+            await authority.settle(context, reservation, actual)
+
+        recovery.settle = settle_receipt
     response = await delegate(messages, **kwargs)
 
     async def settle(result: ChatResponse) -> None:
@@ -202,6 +210,8 @@ async def budgeted_call(
             usage = result.usage.input_tokens + result.usage.output_tokens
             if result.usage.input_tokens < 0 or result.usage.output_tokens < 0:
                 raise ModelBudgetError("model usage is invalid")
+            if recovery:
+                recovery.settle = None
             await authority.settle(context, reservation, usage)
 
     if isinstance(response, ChatResponse):
@@ -247,6 +257,7 @@ class BudgetedOpenAIChatModel(ClosingOpenAIChatModel):
                 BudgetAuthorityClient(self.budget_settings),
                 self.budget_settings,
                 actual_messages,
+                recovery=self.nexus_call,
                 output_limit=limit,
                 **options,
             )

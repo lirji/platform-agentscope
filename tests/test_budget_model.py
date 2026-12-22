@@ -322,3 +322,58 @@ async def test_model_cost_counts_only_final_usage_outside_dag(monkeypatch):
     assert len([part async for part in stream]) == 2
     cost.add.assert_called_once_with(0.00005, {"model": "demo"})
     calls.add.assert_called_once_with(1, {"model": "demo", "status": "DONE", "pricing": "priced"})
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [("SUCCEEDED", 14), ("UNCONFIRMED", None), ("FAILED", None), ("UNKNOWN", None)],
+)
+async def test_recover_original_reservation(monkeypatch, tmp_path, status, expected):
+    from uuid import uuid4
+
+    from agentscope_platform.infrastructure.agentscope import budget_model
+
+    path = tmp_path / "roles"
+    path.write_text("t1\t17\toriginal-key\n")
+    config = settings(
+        nexus_bindings=str(path),
+        nexus_base_url="http://127.0.0.1:19102/v1",
+        nexus_event_dir=str(tmp_path),
+    )
+    authority = StubAuthority()
+    monkeypatch.setattr(budget_model, "BudgetAuthorityClient", lambda _: authority)
+    model = build_openai_chat_model(config, temperature=0, stream=False)
+    seen = []
+    request = str(uuid4())
+
+    def handle(req):
+        seen.append(
+            (
+                req.method,
+                req.url.path,
+                req.headers["Idempotency-Key"],
+                req.headers["X-Expected-Project"],
+                req.headers["Authorization"],
+            )
+        )
+        if req.method == "POST":
+            raise httpx.ReadTimeout("reply lost")
+        return httpx.Response(
+            200,
+            json={"request": request, "outcome": status, "input_tokens": 10, "output_tokens": 4},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        model.client_kwargs["http_client"] = client
+        with run_context(context()), pytest.raises(Exception, match=r"timed out|retries"):
+            await model([UserMsg(name="u", content="private-text")])
+    key = seen[0][2]
+    assert seen == [
+        ("POST", "/v1/chat/completions", key, "17", "Bearer original-key"),
+        ("GET", "/v1/requests/by-key", key, "17", "Bearer original-key"),
+    ]
+    assert len(authority.held) == 1
+    assert authority.settled == ([(context(), expected)] if expected else [])
+    text = (tmp_path / (key + ".json")).read_text()
+    assert request in text and "private-text" not in text and "original-key" not in text
+    assert json.loads(text)["delivered"] is False
