@@ -16,6 +16,8 @@ def _slot(text: str) -> tuple[str, str, bool]:
     if re.search("以前|曾经|过去|打算|计划|可能|如果|也住", value):
         return "historical", value, False
     for slot, pattern in (
+        ("timezone", r"(?:我的)?时区(?:是|为|设为)([a-z0-9/+_:-]+)$"),
+        ("currency", r"默认币种(?:是|为|设为)(人民币|美元|欧元|日元|新台币|港币|英镑)$"),
         ("home", r"(?:搬到|搬去|居住在|住在|现居|定居在?)(.+)"),
         ("language", r"(?:使用|用|以)(中文|英文|英语|日语|法语)(?:回复|回答|交流)"),
         ("primary", r"(?:主要使用|主力语言是|首选)(.+)"),
@@ -37,7 +39,7 @@ def relation(query: str, fact: str, cosine: float) -> str:
     if a == b:
         if x == y:
             return "conflict" if neg != old else "duplicate"
-        if a in {"home", "language", "primary"} and not neg and not old:
+        if a in {"home", "language", "primary", "currency", "timezone"} and not neg and not old:
             return "conflict"
         if a == "like":
             return "coexist"

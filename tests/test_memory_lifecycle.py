@@ -131,3 +131,18 @@ def test_replay_synthetic_gateway_results_without_model_calls():
         assert [f.text for f in facts] == expected
     for (query, fact, label), cosine in zip(CASES["relations"], replay["pairCosine"], strict=True):
         assert relation(query, fact, cosine) == label
+
+
+@pytest.mark.parametrize(
+    "query,fact,label",
+    [
+        ("我的时区是Asia/Taipei", "我的时区是UTC", "conflict"),
+        ("默认币种为人民币", "默认币种为美元", "conflict"),
+        ("曾经默认币种为美元", "默认币种为人民币", "related"),
+        ("我不喜欢咖啡", "我不喜欢茶", "coexist"),
+        ("不要用英语回答", "使用英文回复", "conflict"),
+        ("请使用法语回答", "使用法语回复", "duplicate"),
+    ],
+)
+def test_current_settings(query, fact, label):
+    assert relation(query, fact, 0.9) == label

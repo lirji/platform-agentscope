@@ -514,3 +514,40 @@ def test_enabled_replan_requires_reviewer() -> None:
             RecordingRunner(),
             review_policy=DagReviewPolicy(enabled=True),
         )
+
+
+@pytest.mark.parametrize("mode", ["conflict", "UNCONFIRMED", "WAITING_APPROVAL"])
+async def test_dag_manual_review_precedes_model_approval_and_replanning(mode: str) -> None:
+    from agentscope_platform.domain.agent import AgentStep, ToolOutcome
+
+    class Worker(RecordingRunner):
+        async def run(self, goal: str, run_context: RunContext) -> AgentExecution:
+            answer = await super().run(goal, run_context)
+            if goal.startswith("You are one worker"):
+                ok = mode == "conflict"
+                return AgentExecution(
+                    final_answer=answer.final_answer,
+                    steps=(
+                        AgentStep(
+                            n=1,
+                            action="order_query" if ok else "refund",
+                            actionInput="101",
+                            observation=answer.final_answer,
+                            businessOutcome=ToolOutcome.SUCCESS if ok else ToolOutcome(mode),
+                        ),
+                    ),
+                )
+            return answer
+
+    reviewer = FakeReviewer([critique(1, 1, 1, "ok")])
+    service = AgentDagApplicationService(
+        Worker(), reviewer=reviewer, review_policy=DagReviewPolicy(enabled=True)
+    )
+    req = AgentDagRunRequest.model_validate(
+        {"goal": "verify", "tasks": [{"id": name, "description": "verify"} for name in ("a", "b")]}
+    )
+    reply = await service.run(req, context("tenantA"))
+    assert not reply.accepted_by_threshold
+    assert len(reply.attempts) == 1
+    assert not reviewer.critique_calls and not reviewer.revise_calls
+    assert "101" not in reply.attempts[0].critique.main_issue

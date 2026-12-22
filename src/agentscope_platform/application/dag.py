@@ -31,7 +31,7 @@ from agentscope_platform.application.ports import (
 from agentscope_platform.application.quality import CritiqueWeights, aggregate_critique
 from agentscope_platform.application.scoped_memory import Source, attach
 from agentscope_platform.application.service import to_agent_reply
-from agentscope_platform.domain.agent import AgentExecution, AgentRunReply, RunContext
+from agentscope_platform.domain.agent import AgentExecution, AgentRunReply, RunContext, ToolOutcome
 from agentscope_platform.domain.dag import (
     AgentDagAttempt,
     AgentDagCritique,
@@ -197,7 +197,8 @@ class AgentDagApplicationService:
                 execution,
                 context,
                 [],
-                not self._optimized or execution.synthesis.stop_reason == "DONE",
+                not self._manual_review(execution)
+                and (not self._optimized or execution.synthesis.stop_reason == "DONE"),
             )
 
         attempts: list[AgentDagAttempt] = []
@@ -208,12 +209,21 @@ class AgentDagApplicationService:
             async def critique_current(current: _DagExecution = execution) -> AgentDagCritique:
                 return await self._critique(goal, current, context)
 
-            critique = await checkpoint_step(
-                f"critique:{attempt_number}",
-                self._review_evidence(goal, execution) if current_recovery() is not None else None,
-                critique_current,
-                AgentDagCritique,
-            )
+            # 业务仲裁优先于缓存和模型。待确认动作不能通过重规划再次执行。
+            manual = self._manual_review(execution)
+            if manual:
+                critique = AgentDagCritique(
+                    correctness=0, completeness=0, clarity=0, mainIssue=manual
+                )
+            else:
+                critique = await checkpoint_step(
+                    f"critique:{attempt_number}",
+                    self._review_evidence(goal, execution)
+                    if current_recovery() is not None
+                    else None,
+                    critique_current,
+                    AgentDagCritique,
+                )
             aggregate = self._aggregate(critique)
             await self._emit(
                 progress,
@@ -234,6 +244,8 @@ class AgentDagApplicationService:
                     aggregate=aggregate,
                 )
             )
+            if manual:
+                break
             if aggregate >= self._review_policy.threshold and (
                 not self._optimized or execution.synthesis.stop_reason == "DONE"
             ):
@@ -566,6 +578,24 @@ class AgentDagApplicationService:
             attempts=attempts,
             acceptedByThreshold=accepted,
         )
+
+    @staticmethod
+    def _manual_review(execution: _DagExecution) -> str:
+        """同一次运行内核对同一订单的工具证据。评审原因中不携带订单号或原始观察。"""
+        orders: dict[str, tuple[ToolOutcome, str]] = {}
+        for reply in [*(item.result for item in execution.results), execution.synthesis]:
+            for step in reply.steps:
+                outcome = step.business_outcome
+                if outcome in (ToolOutcome.UNCONFIRMED, ToolOutcome.WAITING_APPROVAL):
+                    return "Manual review required for an unsettled action"
+                if step.action == "order_query" and outcome in (
+                    ToolOutcome.SUCCESS,
+                    ToolOutcome.NO_DATA,
+                ):
+                    evidence = (outcome, step.observation.strip())
+                    if orders.setdefault(step.action_input.strip(), evidence) != evidence:
+                        return "Manual review required for inconsistent order evidence"
+        return ""
 
     async def _critique(
         self,
